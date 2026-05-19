@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from project_defaults import normalize_cli_text
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -18,6 +20,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    args.topic = normalize_cli_text(args.topic)
     scripts_dir = Path(__file__).resolve().parent
     legacy_bootstrap = scripts_dir / "bootstrap_video_project.py"
     upgrade_script = scripts_dir / "upgrade_project.py"

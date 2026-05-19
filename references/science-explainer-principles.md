@@ -131,18 +131,20 @@
 
 ## Principle 5: Make Imagegen Accurate By QA
 
-AI 视觉可以直接负责审美、空间感、材质、剖面感、概念图、短中文、公式、标签、数字、来源和 UI 状态；事实可靠性靠目标文本/来源记录 + 视觉核对 + 不合格重生。
+AI 视觉可以直接负责审美、空间感、材质、剖面感、概念图、短中文、公式、标签、数字、来源和 UI 状态，也可以只作为 Manim/Blender/Three.js/Motion Canvas/scientific Python 等 sidecar 的 asset source；事实可靠性靠目标文本/来源记录 + 视觉核对 + 不合格重生。
 
 默认流程：
 
-- `imagegen_direct_render`: imagegen 直接生成主图、短文字、公式、标签、数字和关键状态。
+- `visual_ownership`: 每个 scene 先决定 imagegen、sidecar/code 或真实截图谁拥有主体语义。
+- `imagegen_direct_render`: imagegen 拥有 scene 时，直接生成主图、短文字、公式、标签、数字和关键状态。
+- `imagegen_asset_source`: sidecar/code 拥有 scene 时，imagegen 只生成 cutout、纹理、背景、材质、局部部件或风格 keyframe。
 - `source_targets`: 在内容文件中保留目标文字、公式、数据、来源和边界，供 QA 对照。
-- `motion_shell`: Remotion 只做分层揭示、流程推进、状态切换、变量变化、字幕和时间轴。
+- `motion_shell`: Remotion 只做分层揭示、字幕、时间轴和最终编排；主体语义由声明的视觉 owner 承担。
 - `visual_qa`: 逐字逐项看图；不准确就重生。
 
 规则：
 
-- 文字、数字、公式、单位、组件名、来源和关键标签默认交给 imagegen 直接生成，但必须视觉核对。
+- 文字、数字、公式、单位、组件名、来源和关键标签由 scene owner 负责；imagegen 拥有时直接生成并视觉核对，sidecar/code 拥有时不要再让 imagegen 生成完整重复底图。
 - 不知道的内部结构不要画成确定事实。
 - 示意图必须标注 `示意`、`非按比例`、`概念结构` 或 `为便于观察已夸张`。
 - 精美和诚实同时成立时才算通过。
@@ -167,14 +169,7 @@ AI 视觉可以直接负责审美、空间感、材质、剖面感、概念图�
 
 极简不是少做，而是只留下能增加理解的东西。
 
-默认预算：
-
-- 一屏一个主判断。
-- 一个主视觉中心。
-- 一个支持层。
-- 一个临时解释层。
-- 不超过三个 annotation clusters。
-- 同屏中文层级不超过两级，来源/证明小字可作为第三层。
+预算由本期内容决定，但每一屏都应能回答：主判断是什么、主视觉中心是什么、哪些支持信息真的帮助理解、哪些临时解释层可以删。标签、来源和证明文字必须可读，不用固定数量凑版式。
 
 删掉一半装饰后，如果解释更清楚，应该保留删减版。
 

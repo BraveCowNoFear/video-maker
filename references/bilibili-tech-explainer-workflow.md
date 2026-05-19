@@ -47,18 +47,9 @@ Meaning contract answers:
 
 Then let the serial content pipeline refine the beat plan.
 
-## Explainer Mode Selection
+## Answer Shape Selection
 
-Before outline, choose one primary `explainer_mode`:
-
-- `tool-workflow`
-- `system-mechanism`
-- `math-formula`
-- `hardware-teardown`
-- `concept-mental-model`
-- `comparison-tradeoff`
-
-The mode decides what the viewer should gain: a workflow, a mechanism, a formula intuition, a component model, a mental model, or a tradeoff lens.
+Before outline, define the answer shape from the actual question. Do not choose from a fixed mode list. The answer shape should say what the viewer gains: a workflow, a mechanism, a formula intuition, a component model, a mental model, a tradeoff lens, an evidence judgment, or any other structure the topic earns.
 
 Each beat must declare:
 
@@ -73,18 +64,9 @@ Each beat must declare:
 - `analogy_boundary`
 - `authenticity_note`
 
-## Mode-specific story spines
+## Story Spine
 
-Each mode needs a story spine before detailed beats. Use these as minimum shapes, not fixed templates.
-
-- `system-mechanism`: visible symptom or event -> system boundary -> main actors and flows -> bottleneck or control loop -> failure/tradeoff -> reusable system map.
-- `math-formula`: concrete intuition -> visual object or coordinate frame -> one variable change -> invariant or conservation idea -> formal LaTeX expression -> boundary where the formula stops helping.
-- `hardware-teardown`: exterior recognition -> scale and constraints -> component map -> flow of force/heat/signal/material -> design tradeoff -> what the component model lets the viewer predict.
-- `comparison-tradeoff`: common binary debate -> shared goal -> comparison axes -> where each option wins -> hidden cost -> decision rule.
-- `concept-mental-model`: familiar wrong model -> contradiction or edge case -> better model -> consequences in 2-3 situations -> old model's limited use -> new seeing tool.
-- `tool-workflow`: painful task -> target outcome -> minimal workflow map -> key operation -> failure modes -> reusable checklist.
-
-If a proposed outline cannot be reduced to one of these spines, it is probably a topic list rather than an episode.
+Each episode needs a story spine before detailed beats, but the spine must be generated from the current question. It should specify the opening misconception, the evidence path, the variable or relationship that changes, the boundary of the answer, and the final viewer judgment. Do not reuse a fixed sequence of beats just because it worked for a previous topic.
 
 ## Bilibili benchmark observations
 
@@ -191,7 +173,7 @@ Without these items, do not move to final `segments.json`.
    - must show / must avoid
    - meaning-carrying visual emphasis
 13. `content/visual_asset_plan.json`
-   - imagegen / remotion / react-css / latex / real-screenshot asset responsibilities
+   - imagegen / hybrid / animation / real-screenshot / latex-source / composition asset responsibilities
    - benchmark pattern, key visual, provenance, text/symbol targets and QA risk
 14. `content/segments.json`
    - final render-ready scene list
@@ -208,12 +190,12 @@ Without these items, do not move to final `segments.json`.
 3. `script-writer` turns the locked contracts into `content/script_draft.json`
 4. `narration-polisher` polishes the finished draft into natural spoken Chinese without changing claims
 5. `coordinator` reviews the approved narration and routes it into shot intents without authoring the scene content directly
-6. `visual-architect` records benchmark and key visual inside `visual_asset_plan`, then translates `style_contract + shot_intents` into Remotion scene code and uses `imagegen` for visual assets / diagrams / animation assets / cover
+6. `visual-architect` writes the episode-specific `style_contract`, `shot_intents`, visual strategy and optional key visual inside `visual_asset_plan`, then generates final composition code and uses `imagegen`, sidecar engines, real evidence, or scientific Python renders for visual assets / diagrams / animation assets / cover
 7. `visual-qa-fixer` inspects actual rendered Remotion frame samples and cover pixels, fixes Remotion code/assets/cover bugs, and writes `content/visual_qa_report.json`
 8. `production-engineer` handles Qwen master-track audio, Remotion props, timeline, subtitles, audio mounting, rendering, and export
 9. `acceptance-reviewer` checks real screenshots, Remotion code, `visual_qa_report`, content authenticity, and audio samples before final handoff
 
-If delegation is not available, prepare task packets and pause or request authorization; do not let the coordinator silently become every specialist.
+Delegation should use the first available backend: native `spawn_agent`, then another configured delegation backend such as OpenSpace, then a `codex exec` child process when that path is available. Only when all delegation backends are unavailable should the coordinator prepare task packets and report the blocker; do not let the coordinator silently become every specialist.
 
 ## Meaning rules
 
@@ -228,14 +210,7 @@ At the episode level, confirm:
 
 If these are absent, the project may still be clear, but it is not yet meaningful enough.
 
-Default story order should change the viewer's judgment, not just list topics:
-
-1. `false_easy_answer`: what the viewer is tempted to believe.
-2. `contradiction`: the observation that breaks that answer.
-3. `mechanism_model`: the variables or process that actually explain it.
-4. `proof_anchor`: screenshot, data, formula, source, test result, or concrete artifact.
-5. `boundary`: where the model stops working.
-6. `transfer_rule`: how the viewer should judge a similar case next time.
+The story order should be generated from the current question. Whatever order it uses, it must change the viewer's judgment rather than list topics. It should cover the tempting answer, the evidence that changes it, the mechanism or rule that explains it, the boundary of the answer, and the final judgment the viewer can reuse.
 
 ## Beat rules
 
@@ -310,25 +285,13 @@ It may not stuff the episode with extra facts that do not increase understanding
 
 Default render engine: `remotion`.
 
-Default brand constraint: `Quiet Glass Lab`.
-
 What is fixed:
 
-- `16:9` horizontal output
+- `16:9` horizontal output for B 站 video delivery
 - content-first hierarchy
-- black-carbon base with sparse acid-lime emphasis
-- restrained iOS 18-inspired frosted glass modules and chrome
-- concentric rounded shapes, subtle lensing, soft refraction
 - phone-readable Chinese typography
-- no fake status bars, Apple hardware shells, or screenshot cosplay
-- no cheap AI-style visual cliches: purple-pink-blue gradient wash, meaningless glow, left-border accent cards, emoji/icon spam, fabricated data
-
-What is not fixed:
-
-- page naming
-- module inventory
-- one mandatory demo page
-- any single recurring layout skeleton
+- no fabricated data or fake source evidence
+- no fixed brand style, palette, creator benchmark, page naming, module inventory, mandatory demo page, or recurring layout skeleton
 
 Optional shot-role vocabulary:
 
@@ -345,35 +308,60 @@ Optional shot-role vocabulary:
 - `scale-jump`
 - `human-anchor`
 
-Use `remotion-best-practices` for composition, layout, typography, motion, subtitles, audio mounting, timeline, and rendering. See `quiet-glass-lab-v3.md` for the black-green frosted-glass brand prompt pack.
-Use `imagegen` through `visual-architect` for bitmap visual assets, exploded diagrams, mechanism diagrams, animation assets, and the final Bilibili cover base. Then route rendered Remotion frame samples and cover to `visual-qa-fixer`; exact Chinese cover text, verified labels, and formulas must be checked visually and regenerated when imagegen is unreliable.
+Use `remotion-best-practices` for composition, layout, typography, motion, subtitles, audio mounting, timeline, and rendering. The visual language must be generated from the current content contract and shot intents.
+Use `imagegen` through `visual-architect` for bitmap visual assets, exploded diagrams, mechanism diagrams, asset-source cutouts/textures/backgrounds, animation assets, and the final Bilibili cover base. Then route rendered Remotion frame samples and cover to `visual-qa-fixer`; exact Chinese cover text, verified labels, and formulas must be checked visually and regenerated when imagegen owns them.
 
-Read `imagegen-2-visual-playbook.md` before creating visual assets. The default pattern is direct imagegen rendering plus visual QA: imagegen should generate the key visual, short Chinese text, formulas, labels, numbers, code snippets and UI-like states directly. If the rendered pixels are wrong, regenerate the image instead of patching failed text with separate rendered layers.
+Read `imagegen-2-visual-playbook.md` before creating visual assets. The default pattern is visual ownership plus visual QA: if imagegen owns the scene, it should generate the key visual, short Chinese text, formulas, labels, numbers, code snippets and UI-like states directly; if Manim/Blender/Three.js/Motion Canvas or another sidecar owns the scene, imagegen should only provide clean asset-source material. If imagegen-owned pixels are wrong, regenerate the image.
+
+For `contradiction`, `mechanism_model`, and `proof_anchor`, avoid static card-only scenes and avoid push-only imagegen plates. Choose a content-derived motion strategy that makes the relevant variable, model, evidence, path, or boundary visibly change.
+
+Remotion is the final timeline and composition layer. Flowcharts, system maps, mechanism diagrams, engineering cutaways, annotated comparisons, and storyboard keyframes must first choose a visual owner: imagegen direct render, sidecar render, real evidence, or another reviewable visual asset. Remotion then assembles timing, masks, highlights, subtitles and sampling. Pan/zoom/fade alone does not count as animation.
+
+Cover-only imagegen is a false pass. Before post-render/publish, body semantic scenes must reference existing `assets/imagegen/*` bitmap assets, and `content/visual_asset_plan.json` must list those body assets in `asset_jobs` with scene id, asset path, provider/source/prompt provenance, and QA risk. If `asset_jobs` is empty, cover-only, or only placeholder strings, route back to `visual-architect`.
+
+Push-only animation is also a false pass. Before publish, `segments.json` must include `motion_events` for semantic scenes, and `content/visual_qa_report.json` must set `semantic_motion_present: true` and `push_only_animation_present: false`.
+
+2D/3D science visualization routes are open choices:
+
+- Manim or Motion Canvas for force diagrams, equations, vector geometry, state spaces, process maps, and whiteboard derivations.
+- Blender or Three.js/WebGL for biomechanics, spatial mechanisms, camera paths, joints, levers, rigid bodies, and 3D object states.
+- Matplotlib, PyVista, or scientific Python for data curves, trajectories, vector fields, meshes, point clouds, and simulation frames.
+- Rive/Lottie for compact state-machine loops; AI video or imagegen keyframes only for concept texture, transitions, and non-evidence motion plates.
 
 ## Real Screenshot vs Schematic vs Formula
 
 - `real-screenshot`: use when the claim depends on an actual UI, experiment, video frame, or visible state. Must preserve screenshot provenance.
 - `schematic`: use when the real object is too cluttered, hidden, microscopic, huge, or unavailable. Must label as schematic / not-to-scale when relevant.
-- `formula`: use when the explanation depends on symbol correctness. Must preserve LaTeX source and render formulas structurally.
-- `hybrid`: use only when a complex object, system, structure, process, or mathematical relation needs imagegen plus Remotion motion shell or real screenshot composition; text and formulas still default to imagegen direct rendering.
+- `formula`: use when the explanation depends on symbol correctness. Must preserve LaTeX source and render formulas structurally; formula derivations and continuous variables prefer Manim / Motion Canvas or another exact-animation sidecar.
+- `hybrid`: use only when a complex object, system, structure, process, or mathematical relation needs multiple sources; first declare whether imagegen, sidecar/code, or real screenshot owns the semantic layer. Imagegen may be only an asset source.
 
 Never accept imagegen text, formulas, dimensions, labels, or component names without visual QA. If they are wrong, regenerate the imagegen output.
 
 ## Narration rules
 
-- Default to short Chinese sentences.
+- Use sentence length that fits the current voice contract and is easy to speak.
 - Explain the intuition first, terminology second.
 - Let the viewer feel the stake or weirdness before naming the abstraction.
 - Say the downside directly; do not oversell.
 - Run one narration-polish pass before final `segments.json`.
 - Use one continuous master narration track.
-- Keep one persona lock across the full narration pass; do not fall back to scene-level stitching.
+- Keep one selected voice identity across the full narration pass; do not fall back to scene-level stitching.
 - `production-engineer` owns TTS generation and Remotion rendering together, so voice fixes and render/export fixes stay in one engineering loop.
+- On Windows, never pipe raw Chinese contracts through PowerShell here-strings. Write Chinese artifacts from UTF-8 files/scripts or `apply_patch`, and read JSON in PowerShell with `-Encoding UTF8`.
+
+## Bilibili publish loop
+
+- Treat upload as a stateful UI workflow, not a blind submit script. After every destructive or state-changing action, reread the visible form.
+- If Bilibili shows duplicate same-title upload task cards, remove duplicates before filling metadata. Deleting a task can reset category/tags/cover/title task state, so revalidate every required field afterward.
+- Upload the imagegen cover through the cover editor and click the editor's finish button. A hidden image input value is not enough; the main form must visibly show the custom cover.
+- Add tags one at a time and wait for each chip to materialize. Do not leave concatenated tag text sitting in the input.
+- Final pre-submit snapshot must include one uploaded task, custom cover visible, final Chinese title, self-made type, correct category, tag chips, and description.
+- A successful submit can stay on `/platform/upload/video/frame` and show `稿件投递成功`; the progress page URL can contain `bvid=...`. Record that URL and screenshot in `publish/bilibili_submission_result.json`.
 
 ## Demo guidance
 
 - Tool or workflow explainers often benefit from a demo.
-- Concept-first explainers do not need a demo by default.
+- A demo is optional whenever it would improve evidence or clarity.
 - Demo is a content choice, not a mandatory fixed slot.
 - If a demo beat exists but the real capture is missing, use the beat's Remotion scene as a temporary placeholder.
 

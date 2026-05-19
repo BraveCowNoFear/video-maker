@@ -3,7 +3,13 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from textwrap import dedent
+
+TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "templates"
+
+
+def read_template(relative_path: str) -> str:
+    return (TEMPLATE_ROOT / relative_path).read_text(encoding="utf-8")
+
 
 from project_defaults import (
     apply_project_defaults,
@@ -25,15 +31,18 @@ from project_defaults import (
     build_visual_qa_report_data,
     build_visual_asset_plan_data,
     default_shot_role_for_index,
+    normalize_cli_text,
 )
 
 
 LOCAL_QWEN_BASE_INSTRUCT = (
-    "请用年轻的中文女声做科技讲解。整体气质沉稳、大方、清晰、友好，带一点自然可爱的亲和感。"
+    "请用同一个年轻中文女声自然讲解科普内容，像一次性真人录完。整体气质沉稳、大方、清晰、友好，带一点自然可爱的亲和感。"
     "全程保持同一个人设、同一种情绪基线和同一套说话习惯。"
     "语速保持中速偏快且稳定，不忽快忽慢，不忽然兴奋，也不要突然压低情绪。"
     "开头必须直接用标准自然中文进入正文，不要出现乱码、拟声、外语、无意义音节或非中文热场。"
-    "句间停顿自然，呼吸轻、短、克制，重点词只做轻微强调，不要夸张，不要急躁，不要播音腔。"
+    "句间停顿自然，呼吸轻、短、克制，重点词只做轻微强调，英文产品名和缩写按中文语境自然带过，不要逐字母乱读。"
+    "如果听起来像播音员、客服、广告配音或 AI 读稿，本次样音不合格；应先重写文本分句、停顿和 instruct，再重新生成。"
+    "不要夸张，不要急躁，不要播音腔，不要客服腔。"
     "不要幼态，不要撒娇，不要夹子音。像二十五岁左右、表达很稳的女生，在冷静而友好地讲解工具、工作流和 AI 概念。"
 )
 
@@ -44,917 +53,22 @@ LEGACY_MUST_ANSWER = [
     "最后应该怎么判断或行动",
 ]
 
-GENERATE_TTS_PUBLISH = dedent(
-    r"""
-    from __future__ import annotations
+PREPARE_PUBLISH_JOB = read_template("scripts/prepare_publish_job.py")
 
-    import argparse
-    import asyncio
-    import subprocess
-    import sys
-    from pathlib import Path
 
+RECORD_VOICE_PROFILE = read_template("scripts/record_voice_profile.py")
 
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument(
-            "--provider",
-            default="auto",
-            choices=["auto", "local-qwen", "edge-preview"],
-        )
-        parser.add_argument("--force", action="store_true")
-        return parser.parse_args()
 
-    from video_pipeline_common import load_project, local_qwen_ready
+GENERATE_TTS_LOCAL_QWEN = read_template("scripts/generate_tts_local_qwen.py")
 
 
-    def choose_provider(root: Path, project: dict, segments: list[dict], requested: str) -> str:
-        if requested != "auto":
-            return requested
-        if local_qwen_ready(project):
-            return "local-qwen"
-        return "edge-preview"
+RENDER_ALL = read_template("scripts/render_all.ps1")
 
 
-    def run_local_qwen(root: Path, force: bool) -> None:
-        script = root / "scripts" / "generate_tts_local_qwen.py"
-        cmd = [
-            sys.executable,
-            str(script),
-            "--root",
-            str(root),
-        ]
-        if force:
-            cmd.append("--force")
-        subprocess.run(cmd, check=True)
+PREPARE_REMOTION_PROPS = read_template("scripts/prepare_remotion_props.py")
 
 
-    def run_edge_preview(root: Path, force: bool) -> None:
-        script = root / "scripts" / "generate_tts_edge.py"
-        cmd = [
-            sys.executable,
-            str(script),
-            "--root",
-            str(root),
-        ]
-        if force:
-            cmd.append("--force")
-        subprocess.run(cmd, check=True)
-
-
-    async def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project, segments = load_project(root)
-        provider = choose_provider(root, project, segments, args.provider)
-
-        if provider == "local-qwen":
-            print("[tts] provider=local-qwen")
-            run_local_qwen(root, args.force)
-            return
-
-        print("[tts] provider=edge-preview")
-        run_edge_preview(root, args.force)
-
-
-    if __name__ == "__main__":
-        asyncio.run(main())
-    """
-).strip() + "\n"
-
-
-PREPARE_WEB_TTS_MANIFEST = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import json
-    from pathlib import Path
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        return parser.parse_args()
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project = json.loads((root / "content" / "project.json").read_text(encoding="utf-8-sig"))
-        segments = json.loads((root / "content" / "segments.json").read_text(encoding="utf-8-sig"))
-
-        manifest = {
-            "topic": project.get("topic", root.name),
-            "voice_language": project.get("voice_language", "zh-CN"),
-            "narration_mode": ((project.get("voice_workflow") or {}).get("narration_mode") or "master-track-preferred"),
-            "full_narration_text": "\n\n".join(str(item.get("voice") or "").strip() for item in segments if str(item.get("voice") or "").strip()),
-            "preferred_master_audio": str((root / "audio" / "master.wav").resolve()),
-            "segments": [],
-        }
-        for item in segments:
-            manifest["segments"].append(
-                {
-                    "id": item["id"],
-                    "text": item.get("voice", ""),
-                    "target_audio_candidates": [
-                        str((root / "audio" / f"{item['id']}.wav").resolve()),
-                        str((root / "audio" / f"{item['id']}.mp3").resolve()),
-                    ],
-                }
-            )
-
-        out_path = root / "voice_jobs" / "web_tts_manifest.json"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(out_path)
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
-
-
-PREPARE_PUBLISH_JOB = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import json
-    from pathlib import Path
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        return parser.parse_args()
-
-
-    def resolve_project_path(root: Path, raw_value: str, default_rel: str) -> Path:
-        value = str(raw_value or default_rel).strip()
-        path = Path(value)
-        if not path.is_absolute():
-            path = root / path
-        return path.resolve()
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project = json.loads((root / "content" / "project.json").read_text(encoding="utf-8-sig"))
-        notes = (root / "publish_notes.md").read_text(encoding="utf-8-sig") if (root / "publish_notes.md").exists() else ""
-        publish = project.get("publish", {}) or {}
-        video_name = project.get("output_name") or f"{root.name}.mp4"
-        video_path = (root / video_name).resolve()
-        cover_required = bool(publish.get("cover_required", True))
-        cover_path = resolve_project_path(root, str(publish.get("cover_path") or ""), "publish/cover.png")
-        cover_prompt_path = resolve_project_path(root, str(publish.get("cover_prompt_path") or ""), "publish/cover_prompt.md")
-        cover_prompt = cover_prompt_path.read_text(encoding="utf-8-sig") if cover_prompt_path.exists() else ""
-
-        if not video_path.exists():
-            raise FileNotFoundError(f"Missing rendered video for Bilibili publish handoff: {video_path}")
-
-        if cover_required and not cover_path.exists():
-            hint = f"Missing required Bilibili cover: {cover_path}"
-            if cover_prompt_path.exists():
-                hint += f". Have visual-architect generate it with imagegen using {cover_prompt_path}, then have visual-qa-fixer visually verify or repair it before prepare_publish_job.py."
-            raise FileNotFoundError(hint)
-
-        job = {
-            "platform": publish.get("platform", "bilibili"),
-            "topic": project.get("topic", root.name),
-            "video_path": str(video_path),
-            "notes_path": str((root / "publish_notes.md").resolve()),
-            "publish_notes_markdown": notes,
-            "style": project.get("visual_style", "web-design-engineer + quiet-glass-lab"),
-            "voice_provider": project.get("voice_provider", "local-qwen"),
-            "browser_preference": publish.get("browser_preference", "microsoft-edge-stable"),
-            "browser_channel": publish.get("browser_channel", "stable"),
-            "browser_channel_avoid": publish.get("browser_channel_avoid", ["edge-dev"]),
-            "browser_login_requirement": publish.get(
-                "browser_login_requirement",
-                "open bilibili in the already signed-in Microsoft Edge stable window, not Edge Dev",
-            ),
-            "cover_required": cover_required,
-            "cover_path": str(cover_path),
-            "cover_prompt_path": str(cover_prompt_path),
-            "cover_prompt_markdown": cover_prompt,
-            "cover_upload_verification_required": bool(publish.get("cover_upload_verification_required", True)),
-            "cover_upload_verification_rule": publish.get(
-                "cover_upload_verification_rule",
-                "after uploading cover_path, verify the Bilibili form visibly shows the custom cover before final publish",
-            ),
-        }
-        out_path = root / "publish" / "bilibili_publish_job.json"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(out_path)
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
-
-
-RECORD_VOICE_PROFILE = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import json
-    from pathlib import Path
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument("--provider", default="")
-        parser.add_argument("--voice-name", default="")
-        parser.add_argument("--locale", default="")
-        parser.add_argument("--source-type", default="")
-        parser.add_argument("--review-status", default="passed")
-        parser.add_argument("--note", action="append", default=[])
-        return parser.parse_args()
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        path = root / "content" / "project.json"
-        project = json.loads(path.read_text(encoding="utf-8-sig"))
-        profile = project.setdefault("voice_profile", {})
-        profile["provider"] = args.provider
-        profile["voice_name"] = args.voice_name
-        profile["locale"] = args.locale
-        profile["source_type"] = args.source_type
-        profile["review_status"] = args.review_status
-        if args.note:
-            profile["review_notes"] = args.note
-        path.write_text(json.dumps(project, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(path)
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
-
-
-GENERATE_TTS_EDGE = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import asyncio
-    import json
-    from pathlib import Path
-
-    import edge_tts
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument("--force", action="store_true")
-        return parser.parse_args()
-
-
-    def join_voice_blocks(segments: list[dict]) -> str:
-        return "\n\n".join(str(item.get("voice") or "").strip() for item in segments if str(item.get("voice") or "").strip())
-
-
-    async def synthesize(text: str, out_path: Path, voice: str, rate: str, pitch: str) -> None:
-        communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch)
-        await communicate.save(str(out_path))
-
-
-    async def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project = json.loads((root / "content" / "project.json").read_text(encoding="utf-8-sig"))
-        segments = json.loads((root / "content" / "segments.json").read_text(encoding="utf-8-sig"))
-        edge_cfg = ((project.get("voice_settings") or {}).get("edge_preview") or {})
-        voice = str(edge_cfg.get("voice") or "zh-CN-XiaoxiaoNeural")
-        rate = str(edge_cfg.get("rate") or "+2%")
-        pitch = str(edge_cfg.get("pitch") or "+0Hz")
-
-        out_dir = root / "audio"
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        out_path = out_dir / "master.mp3"
-        if out_path.exists() and not args.force:
-            print(f"[skip] {out_path}")
-            return
-        text = join_voice_blocks(segments)
-        await synthesize(text, out_path, voice, rate, pitch)
-        print(f"[ok] {out_path}")
-
-
-    if __name__ == "__main__":
-        asyncio.run(main())
-    """
-).strip() + "\n"
-
-
-GENERATE_TTS_LOCAL_QWEN = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import json
-    import subprocess
-    import tempfile
-    from pathlib import Path
-
-    from video_pipeline_common import segment_narration_text
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument("--force", action="store_true")
-        return parser.parse_args()
-
-
-    def choose_list(value: object) -> list[str]:
-        if not isinstance(value, list):
-            return []
-        return [str(item).strip() for item in value if str(item).strip()]
-
-
-    def join_instruction_parts(*parts: str) -> str:
-        cleaned: list[str] = []
-        seen: set[str] = set()
-        for part in parts:
-            text = str(part or "").strip()
-            if not text or text in seen:
-                continue
-            seen.add(text)
-            cleaned.append(text)
-        return " ".join(cleaned)
-
-
-    def parse_int(value: object, default: int) -> int:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
-
-
-    def statement(text: str, suffix: str = "。") -> str:
-        cleaned = str(text or "").strip().rstrip("。！？!?；;，,、：:")
-        if not cleaned:
-            return ""
-        return f"{cleaned}{suffix}"
-
-
-    def build_local_qwen_config(project: dict) -> dict:
-        local_qwen = ((project.get("voice_settings") or {}).get("local_qwen") or {})
-        voice_persona = project.get("voice_persona", {}) or {}
-        voice_consistency = project.get("voice_consistency", {}) or {}
-
-        identity = str(voice_persona.get("identity") or "").strip()
-        core_traits = "、".join(choose_list(voice_persona.get("core_traits")))
-        forbidden_traits = "、".join(choose_list(voice_persona.get("forbidden_traits")))
-        locked_fields = "、".join(choose_list(voice_consistency.get("lock_fields")))
-        baseline_emotion = str(voice_persona.get("baseline_emotion") or "").strip()
-        pace = str(voice_persona.get("pace") or "").strip()
-        breath = str(voice_persona.get("breath") or "").strip()
-        emphasis = str(voice_persona.get("emphasis") or "").strip()
-        strategy = str(voice_consistency.get("strategy") or "master-track-preferred").strip()
-        fallback_mode = str(voice_consistency.get("fallback_mode") or "fix-master-pass-or-preview-edge").strip()
-
-        instruct = join_instruction_parts(
-            statement(f"全程保持同一个中文女声人设：{identity}") if identity else "全程保持同一个中文女声人设。",
-            statement(f"核心气质固定为：{core_traits}") if core_traits else "",
-            statement(f"禁止出现这些倾向：{forbidden_traits}") if forbidden_traits else "",
-            (
-                statement(f"情绪基线保持 {baseline_emotion}，语速保持 {pace}，呼吸保持 {breath}，重音规则保持 {emphasis}")
-                if any([baseline_emotion, pace, breath, emphasis])
-                else ""
-            ),
-            "如果当前链路支持长段合成，优先像一次性录完整条视频一样生成。",
-            statement(f"一致性策略为 {strategy}，退化策略为 {fallback_mode}"),
-            statement(f"锁定字段：{locked_fields}") if locked_fields else "",
-            "不要在不同场景之间突然变成熟、变稚嫩、变兴奋、变播音腔，或者像换了另一个人。",
-        )
-        return {
-            "profile": str(local_qwen.get("profile") or "young_calm_cn_female_explainer"),
-            "speaker": str(local_qwen.get("speaker") or "serena"),
-            "language": str(local_qwen.get("language") or "Chinese"),
-            "format": str(local_qwen.get("format") or "wav"),
-            "attn_implementation": str(local_qwen.get("attn_implementation") or "sdpa"),
-            "dtype": str(local_qwen.get("dtype") or "bfloat16"),
-            "model_dir": str(local_qwen.get("model_dir") or ""),
-            "python_executable": str(local_qwen.get("python_executable") or ""),
-            "instruct": instruct,
-            "synthesis_timeout_sec": parse_int(local_qwen.get("synthesis_timeout_sec"), 900),
-            "status_manifest": str(local_qwen.get("status_manifest") or "voice_jobs/qwen_master_status.json"),
-            "trim_silence_ms": parse_int(local_qwen.get("trim_silence_ms"), 18),
-            "fade_ms": parse_int(local_qwen.get("fade_ms"), 12),
-        }
-
-
-    def build_items(project: dict, segments: list[dict]) -> list[dict]:
-        items: list[dict] = []
-        for item in segments:
-            text = segment_narration_text(item, project)
-            if not text:
-                continue
-            items.append(
-                {
-                    "id": str(item.get("id") or f"scene-{len(items) + 1:03d}"),
-                    "text": text,
-                }
-            )
-        return items
-
-
-    def write_status(path: Path, payload: dict) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-    def run_qwen_job(root: Path, project: dict, force: bool) -> None:
-        segments = json.loads((root / "content" / "segments.json").read_text(encoding="utf-8-sig"))
-        items = build_items(project, segments)
-        if not items:
-            raise RuntimeError("No narration text found in segments.json")
-
-        settings = build_local_qwen_config(project)
-        qwen_python = Path(settings["python_executable"])
-        if not qwen_python.exists():
-            raise FileNotFoundError(f"Missing Qwen python executable: {qwen_python}")
-        model_dir = Path(settings["model_dir"])
-        if not model_dir.exists():
-            raise FileNotFoundError(f"Missing Qwen model directory: {model_dir}")
-
-        master_output = root / "audio" / "master.wav"
-        if master_output.exists() and not force:
-            print(f"[skip] {master_output}")
-            return
-        status_manifest = root / str(settings.get("status_manifest") or "voice_jobs/qwen_master_status.json")
-        timeout_sec = max(parse_int(settings.get("synthesis_timeout_sec"), 900), 60)
-
-        runner = r'''
-    import argparse
-    import json
-    import subprocess
-    import tempfile
-    from pathlib import Path
-    import numpy as np
-    import soundfile as sf
-    import torch
-    from qwen_tts import Qwen3TTSModel
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job-file", required=True)
-    args = parser.parse_args()
-
-    def load_job(path: str) -> dict:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
-
-
-    def trim_edges(audio: np.ndarray, sample_rate: int, margin_ms: int) -> np.ndarray:
-        if margin_ms <= 0 or audio.size == 0:
-            return audio
-        threshold = 0.003
-        active = np.where(np.abs(audio) > threshold)[0]
-        if active.size == 0:
-            return audio
-        margin = int(sample_rate * margin_ms / 1000)
-        start = max(int(active[0]) - margin, 0)
-        end = min(int(active[-1]) + margin + 1, len(audio))
-        return audio[start:end]
-
-
-    def apply_fade(audio: np.ndarray, sample_rate: int, fade_ms: int) -> np.ndarray:
-        if fade_ms <= 0 or audio.size == 0:
-            return audio
-        samples = min(int(sample_rate * fade_ms / 1000), len(audio) // 2)
-        if samples <= 0:
-            return audio
-        ramp = np.linspace(0.0, 1.0, samples, dtype=np.float32)
-        audio[:samples] *= ramp
-        audio[-samples:] *= ramp[::-1]
-        return audio
-
-
-    def convert_with_ffmpeg(src_wav: Path, dst_audio: Path) -> Path:
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(src_wav),
-            "-acodec",
-            "libmp3lame",
-            "-ab",
-            "192k",
-            str(dst_audio),
-        ]
-        try:
-            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            return dst_audio
-        except subprocess.CalledProcessError as exc:
-            stderr = exc.stderr.decode("utf-8", errors="ignore")
-            if "Unknown encoder" not in stderr:
-                raise
-            fallback_wav = dst_audio.with_suffix(".wav")
-            fallback_wav.write_bytes(src_wav.read_bytes())
-            print(f"[warn] ffmpeg mp3 encoder unavailable, wrote wav instead: {fallback_wav}")
-            return fallback_wav
-
-
-    def save_audio(audio: np.ndarray, sample_rate: int, output_path: Path, fmt: str) -> Path:
-        if fmt == "wav":
-            sf.write(output_path, audio, sample_rate)
-            return output_path
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_file:
-            temp_wav = Path(temp_file.name)
-        try:
-            sf.write(temp_wav, audio, sample_rate)
-            return convert_with_ffmpeg(temp_wav, output_path.with_suffix(".mp3"))
-        finally:
-            temp_wav.unlink(missing_ok=True)
-
-
-    def synthesize_text(model, text: str, settings: dict) -> tuple[np.ndarray, int]:
-        wavs, sample_rate = model.generate_custom_voice(
-            text=text,
-            language=settings["language"],
-            speaker=settings["speaker"],
-            instruct=settings["instruct"],
-        )
-        audio = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
-        audio = trim_edges(audio, sample_rate, settings["trim_silence_ms"])
-        audio = apply_fade(audio, sample_rate, settings["fade_ms"])
-        return audio, sample_rate
-
-
-    job = load_job(args.job_file)
-    dtype = {
-        "bfloat16": torch.bfloat16,
-        "float16": torch.float16,
-        "float32": torch.float32,
-    }[job["settings"]["dtype"]]
-
-    device_map = "cuda:0" if torch.cuda.is_available() else "cpu"
-    model = Qwen3TTSModel.from_pretrained(
-        job["settings"]["model_dir"],
-        device_map=device_map,
-        dtype=dtype,
-        attn_implementation=job["settings"]["attn_implementation"],
-    )
-
-    print(
-        "[qwen3] "
-        f"profile={job['settings']['profile']} "
-        f"speaker={job['settings']['speaker']} "
-        f"language={job['settings']['language']}"
-    )
-    print(f"[qwen3] instruct={job['settings']['instruct']}")
-
-    output_dir = Path(job["output_dir"])
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    full_text = "\n\n".join(item["text"] for item in job["items"] if item["text"].strip())
-    if not full_text:
-        raise RuntimeError("No narration text found for master-track synthesis")
-    master_audio, sample_rate = synthesize_text(model, full_text, job["settings"])
-    out_path = Path(job["master_output"])
-    save_audio(master_audio, sample_rate, out_path, "wav")
-    print(f"[ok] {out_path}")
-    '''
-
-        job = {
-            "output_dir": str((root / "audio").resolve()),
-            "master_output": str(master_output.resolve()),
-            "items": items,
-            "settings": settings,
-        }
-
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as job_file:
-            json.dump(job, job_file, ensure_ascii=False, indent=2)
-            job_path = Path(job_file.name)
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as runner_file:
-            runner_file.write(runner)
-            runner_path = Path(runner_file.name)
-
-        try:
-            cmd = [
-                str(qwen_python),
-                str(runner_path),
-                "--job-file",
-                str(job_path),
-            ]
-            write_status(
-                status_manifest,
-                {
-                    "status": "running",
-                    "provider": "local-qwen",
-                    "mode": "master-track",
-                    "timeout_sec": timeout_sec,
-                    "item_count": len(items),
-                    "text_chars": sum(len(item["text"]) for item in items),
-                    "master_output": str(master_output.resolve()),
-                },
-            )
-            try:
-                subprocess.run(cmd, check=True, timeout=timeout_sec)
-            except subprocess.TimeoutExpired as exc:
-                write_status(
-                    status_manifest,
-                    {
-                        "status": "timed_out",
-                        "provider": "local-qwen",
-                        "mode": "master-track",
-                        "timeout_sec": timeout_sec,
-                        "master_output": str(master_output.resolve()),
-                        "recovery": "kill the stalled Qwen process chain, adjust voice_settings.local_qwen.synthesis_timeout_sec or switch to edge-preview for this run, then regenerate a single consistent master track",
-                    },
-                )
-                raise RuntimeError(f"Local Qwen master-track synthesis timed out after {timeout_sec} seconds") from exc
-            except subprocess.CalledProcessError as exc:
-                write_status(
-                    status_manifest,
-                    {
-                        "status": "failed",
-                        "provider": "local-qwen",
-                        "mode": "master-track",
-                        "returncode": exc.returncode,
-                        "master_output": str(master_output.resolve()),
-                    },
-                )
-                raise
-            write_status(
-                status_manifest,
-                {
-                    "status": "passed",
-                    "provider": "local-qwen",
-                    "mode": "master-track",
-                    "master_output": str(master_output.resolve()),
-                },
-            )
-        finally:
-            job_path.unlink(missing_ok=True)
-            runner_path.unlink(missing_ok=True)
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project = json.loads((root / "content" / "project.json").read_text(encoding="utf-8-sig"))
-        (root / "audio").mkdir(parents=True, exist_ok=True)
-        run_qwen_job(root, project, args.force)
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
-
-
-RENDER_ALL = dedent(
-    r"""
-    param(
-      [string]$Root
-    )
-
-    $ErrorActionPreference = "Stop"
-
-    if (-not $Root) {
-      $Root = Split-Path -Parent $PSScriptRoot
-    }
-
-    $python = "C:\Users\Clr\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
-
-    & $python (Join-Path $Root "scripts\quick_check.py") --root $Root
-    & $python (Join-Path $Root "scripts\generate_tts_publish.py") --root $Root --provider auto
-    & $python (Join-Path $Root "scripts\prepare_remotion_props.py") --root $Root
-    & (Join-Path $Root "scripts\render_remotion.ps1") -Root $Root
-    """
-).strip() + "\n"
-
-
-PREPARE_REMOTION_PROPS = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import json
-    import math
-    import re
-    import shutil
-    import subprocess
-    import wave
-    from pathlib import Path
-
-    from video_pipeline_common import find_existing_master_audio, load_project, segment_narration_text
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument("--fps", type=int, default=30)
-        parser.add_argument("--width", type=int, default=1920)
-        parser.add_argument("--height", type=int, default=1080)
-        return parser.parse_args()
-
-
-    def audio_duration_sec(path: Path) -> float | None:
-        if path.suffix.lower() == ".wav":
-            try:
-                with wave.open(str(path), "rb") as audio:
-                    frames = audio.getnframes()
-                    rate = audio.getframerate()
-                return frames / float(rate or 1)
-            except wave.Error:
-                return None
-        ffmpeg = shutil.which("ffmpeg") or r"C:\Program Files\File Converter\ffmpeg.exe"
-        if Path(ffmpeg).exists() or shutil.which("ffmpeg"):
-            proc = subprocess.run(
-                [ffmpeg, "-i", str(path)],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-            )
-            match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stdout)
-            if match:
-                hours, minutes, seconds = match.groups()
-                return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-        return None
-
-
-    def text_weight(text: str) -> float:
-        cleaned = text.strip()
-        if not cleaned:
-            return 1.0
-        punctuation_bonus = sum(cleaned.count(ch) for ch in "，。！？；：,.!?;:")
-        return max(len(cleaned) + punctuation_bonus * 2, 1)
-
-
-    def public_asset_ref(root: Path, value: str) -> str:
-        raw = str(value or "").strip()
-        if not raw or re.match(r"^(https?:|data:)", raw):
-            return raw
-        normalized = raw.replace("\\", "/")
-        if normalized.startswith(("assets/", "audio/")):
-            return normalized
-        source = Path(raw)
-        if not source.is_absolute():
-            source = root / source
-        if not source.exists() or not source.is_file():
-            return normalized
-        public_assets = root / "remotion" / "public" / "assets"
-        public_assets.mkdir(parents=True, exist_ok=True)
-        target = public_assets / source.name
-        if source.resolve() != target.resolve():
-            shutil.copy2(source, target)
-        return f"assets/{target.name}"
-
-
-    def plan_segments(root: Path, project: dict, segments: list[dict], total_duration: float, fps: int) -> list[dict]:
-        explicit_total = 0.0
-        weighted: list[tuple[int, float]] = []
-        planned: list[dict] = []
-        for index, item in enumerate(segments):
-            seg_id = str(item.get("id") or f"scene-{index + 1:03d}")
-            narration = segment_narration_text(item, project)
-            duration = item.get("duration_sec")
-            if duration:
-                explicit_total += float(duration)
-            else:
-                weighted.append((index, float(item.get("duration_weight") or text_weight(narration))))
-            planned.append(
-                {
-                    "id": seg_id,
-                    "type": str(item.get("type") or "scene"),
-                    "title": str(item.get("title") or item.get("heading") or seg_id),
-                    "subtitle": str(item.get("subtitle") or item.get("caption") or ""),
-                    "narration": narration,
-                    "visualJob": str(item.get("visual_job") or item.get("shot_role") or "explain"),
-                    "storyTurn": str(item.get("story_turn") or ""),
-                    "asset": public_asset_ref(root, str(item.get("asset") or item.get("image") or item.get("visual_asset") or "")),
-                    "durationSec": float(duration) if duration else 0.0,
-                    "startFrame": 0,
-                    "durationFrames": 1,
-                }
-            )
-
-        remaining = max(total_duration - explicit_total, 0.0)
-        total_weight = sum(weight for _, weight in weighted) or 1.0
-        for index, weight in weighted:
-            planned[index]["durationSec"] = max(remaining * (weight / total_weight), 0.8)
-
-        cursor = 0
-        for item in planned:
-            frames = max(int(round(item["durationSec"] * fps)), 1)
-            item["startFrame"] = cursor
-            item["durationFrames"] = frames
-            cursor += frames
-        return planned
-
-
-    def copy_master_audio(root: Path, audio: Path) -> str:
-        public_audio = root / "remotion" / "public" / "audio"
-        public_audio.mkdir(parents=True, exist_ok=True)
-        target = public_audio / audio.name
-        if audio.resolve() != target.resolve():
-            shutil.copy2(audio, target)
-        return f"audio/{target.name}"
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project, segments = load_project(root)
-        if not segments:
-            raise SystemExit("segments.json is empty; compile content into Remotion segments first")
-        master_audio = find_existing_master_audio(root)
-        if not master_audio:
-            raise FileNotFoundError("Missing master audio: audio/master.wav or audio/master.mp3")
-        duration = audio_duration_sec(master_audio)
-        if not duration:
-            raise RuntimeError(f"Could not read master audio duration: {master_audio}")
-
-        render_pipeline = project.get("render_pipeline", {}) or {}
-        fps = int(render_pipeline.get("fps") or args.fps)
-        composition_id = str(render_pipeline.get("composition_id") or "VideoMaker")
-        output_name = str(project.get("output_name") or (root.name + ".mp4"))
-        props = {
-            "topic": str(project.get("topic") or root.name),
-            "fps": fps,
-            "width": int(render_pipeline.get("width") or args.width),
-            "height": int(render_pipeline.get("height") or args.height),
-            "compositionId": composition_id,
-            "outputName": output_name,
-            "audio": {"src": copy_master_audio(root, master_audio), "durationSec": duration},
-            "segments": plan_segments(root, project, segments, duration, fps),
-        }
-        total_frames = sum(item["durationFrames"] for item in props["segments"])
-        props["durationInFrames"] = max(total_frames, int(math.ceil(duration * fps)), 1)
-
-        remotion_dir = root / "remotion"
-        remotion_dir.mkdir(parents=True, exist_ok=True)
-        (remotion_dir / "input-props.json").write_text(
-            json.dumps(props, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        print(f"[remotion] props -> {remotion_dir / 'input-props.json'}")
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
-
-
-RENDER_REMOTION = dedent(
-    r"""
-    param(
-      [string]$Root
-    )
-
-    $ErrorActionPreference = "Stop"
-
-    if (-not $Root) {
-      $Root = Split-Path -Parent $PSScriptRoot
-    }
-
-    $remotionDir = Join-Path $Root "remotion"
-    $propsPath = Join-Path $remotionDir "input-props.json"
-    if (-not (Test-Path $propsPath)) {
-      throw "Missing Remotion props: $propsPath"
-    }
-
-    Push-Location $remotionDir
-    try {
-      if (-not (Test-Path "node_modules")) {
-        npm install
-      }
-      $props = Get-Content $propsPath -Raw | ConvertFrom-Json
-      $output = Join-Path $Root $props.outputName
-      npx remotion render src/index.ts $props.compositionId $output --props input-props.json --codec h264 --audio-codec aac --pixel-format yuv420p --overwrite
-
-      $frameDir = Join-Path $Root "remotion_frames"
-      New-Item -ItemType Directory -Force $frameDir | Out-Null
-      $last = [Math]::Max([int]$props.durationInFrames - 1, 0)
-      $samples = @(0, [Math]::Floor($last / 2), $last) | Select-Object -Unique
-      foreach ($frame in $samples) {
-        $frameName = "frame_{0:D6}.png" -f [int]$frame
-        $framePath = Join-Path $frameDir $frameName
-        npx remotion still src/index.ts $props.compositionId $framePath --props input-props.json --frame $frame --image-format png --overwrite
-      }
-    } finally {
-      Pop-Location
-    }
-    """
-).strip() + "\n"
+RENDER_REMOTION = read_template("scripts/render_remotion.ps1")
 
 
 REMOTION_PACKAGE_JSON = """{
@@ -963,15 +77,15 @@ REMOTION_PACKAGE_JSON = """{
     "render": "remotion render src/index.ts VideoMaker ../video-maker-output.mp4"
   },
   "dependencies": {
-    "@remotion/cli": "latest",
-    "@remotion/media": "latest",
-    "react": "latest",
-    "react-dom": "latest",
-    "remotion": "latest"
+    "@remotion/cli": "4.0.457",
+    "@remotion/media": "4.0.457",
+    "react": "19.2.5",
+    "react-dom": "19.2.5",
+    "remotion": "4.0.457"
   },
   "devDependencies": {
-    "@types/react": "latest",
-    "typescript": "latest"
+    "@types/react": "19.2.14",
+    "typescript": "6.0.3"
   }
 }
 """
@@ -984,7 +98,7 @@ REMOTION_TSCONFIG = """{
     "noEmit": true,
     "module": "ESNext",
     "target": "ES2021",
-    "moduleResolution": "Node",
+    "moduleResolution": "Bundler",
     "esModuleInterop": true,
     "skipLibCheck": true
   }
@@ -1011,23 +125,9 @@ const defaultProps: VideoMakerProps = {
   height: 1080,
   compositionId: 'VideoMaker',
   outputName: 'video-maker-output.mp4',
-  durationInFrames: 180,
+  durationInFrames: 1,
   audio: undefined,
-  segments: [
-    {
-      id: 'scene-001',
-      type: 'scene',
-      title: '等待内容编译',
-      subtitle: 'Remotion composition shell',
-      narration: '',
-      visualJob: 'orient',
-      storyTurn: 'setup',
-      asset: '',
-      durationSec: 6,
-      startFrame: 0,
-      durationFrames: 180,
-    },
-  ],
+  segments: [],
 };
 
 export const Root: React.FC = () => {
@@ -1060,7 +160,33 @@ REMOTION_TYPES_TS = """export type Segment = {
   narration?: string;
   visualJob?: string;
   storyTurn?: string;
+  primaryRepresentation?: string;
+  visualOwnershipMode?: string;
+  visualTechnologyChoice?: Record<string, unknown>;
+  whyThisTool?: string;
+  whatImagegenOwns?: unknown;
+  whatMotionEngineOwns?: unknown;
+  layerManifest?: unknown[];
+  visualSourceContract?: Record<string, unknown>;
   asset?: string;
+  sidecarAsset?: string;
+  evidenceAsset?: string;
+  benchmarkFamily?: string;
+  cognitiveMode?: string;
+  cognitiveOperation?: string;
+  motionVerb?: string;
+  spokenTriggers?: Record<string, unknown>[];
+  motionEvents?: Record<string, unknown>[];
+  arrowEvents?: Record<string, unknown>[];
+  whiteboardEvents?: Record<string, unknown>[];
+  mechanismLayerEvents?: Record<string, unknown>[];
+  stateBefore?: string;
+  stateMid?: string;
+  stateAfter?: string;
+  primaryVariable?: string;
+  viewerShouldTrackVariable?: string;
+  semanticMotionRequired?: boolean;
+  sampleFrames?: Record<string, unknown>[];
   durationSec: number;
   startFrame: number;
   durationFrames: number;
@@ -1079,358 +205,45 @@ export type VideoMakerProps = {
     durationSec: number;
   };
   segments: Segment[];
+  syncContract?: Record<string, unknown>[];
 };
 """
 
 
-REMOTION_VIDEO_TSX = """import React from 'react';
-import {AbsoluteFill, Audio, Img, Sequence, interpolate, staticFile, useCurrentFrame} from 'remotion';
-import type {Segment, VideoMakerProps} from './types';
-import './styles.css';
-
-const maybeStatic = (src?: string) => {
-  if (!src) {
-    return '';
-  }
-  if (/^(https?:|data:|file:)/.test(src)) {
-    return src;
-  }
-  return staticFile(src.replace(/^public\\//, ''));
-};
-
-const Scene: React.FC<{segment: Segment}> = ({segment}) => {
-  const frame = useCurrentFrame();
-  const progress = interpolate(frame, [0, Math.max(segment.durationFrames - 1, 1)], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const asset = maybeStatic(segment.asset);
-
-  return (
-    <AbsoluteFill className="scene">
-      <div className="ambient" style={{transform: `translate3d(${progress * -28}px, ${progress * 18}px, 0)`}} />
-      {asset ? <Img className="sceneAsset" src={asset} /> : null}
-      <div className="contentPlane">
-        <div className="meta">{segment.storyTurn || segment.visualJob || segment.id}</div>
-        <h1>{segment.title}</h1>
-        {segment.subtitle ? <p className="subtitle">{segment.subtitle}</p> : null}
-      </div>
-      {segment.narration ? <div className="caption">{segment.narration}</div> : null}
-    </AbsoluteFill>
-  );
-};
-
-export const VideoMaker: React.FC<VideoMakerProps> = ({audio, segments}) => {
-  return (
-    <AbsoluteFill className="root">
-      {audio?.src ? <Audio src={staticFile(audio.src)} /> : null}
-      {segments.map((segment) => (
-        <Sequence key={segment.id} from={segment.startFrame} durationInFrames={segment.durationFrames}>
-          <Scene segment={segment} />
-        </Sequence>
-      ))}
-    </AbsoluteFill>
-  );
-};
-"""
+CHECK_VOICE_ENV = read_template("scripts/check_voice_env.ps1")
 
 
-REMOTION_STYLES_CSS = """:root {
-  font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  color: #f7faf4;
-  background: #020302;
-}
-
-.root,
-.scene {
-  background: #020302;
-  overflow: hidden;
-}
-
-.scene {
-  justify-content: center;
-  padding: 86px;
-}
-
-.ambient {
-  position: absolute;
-  inset: -20%;
-  background:
-    radial-gradient(circle at 20% 20%, rgba(208, 248, 16, 0.18), transparent 28%),
-    linear-gradient(135deg, #020302 0%, #101010 58%, #182006 100%);
-  filter: blur(18px);
-}
-
-.sceneAsset {
-  position: absolute;
-  right: 72px;
-  top: 72px;
-  width: 46%;
-  height: calc(100% - 144px);
-  object-fit: contain;
-}
-
-.contentPlane {
-  position: relative;
-  z-index: 2;
-  max-width: 960px;
-  padding: 52px;
-  background: rgba(8, 10, 8, 0.82);
-  border: 1px solid rgba(208, 248, 16, 0.22);
-}
-
-.meta {
-  margin-bottom: 22px;
-  color: #d0f810;
-  font-size: 28px;
-}
-
-h1 {
-  margin: 0;
-  font-size: 82px;
-  line-height: 1.06;
-  font-weight: 760;
-}
-
-.subtitle {
-  margin: 24px 0 0;
-  max-width: 760px;
-  color: rgba(247, 250, 244, 0.76);
-  font-size: 34px;
-  line-height: 1.36;
-}
-
-.caption {
-  position: absolute;
-  z-index: 4;
-  left: 86px;
-  right: 86px;
-  bottom: 56px;
-  padding: 18px 26px;
-  background: rgba(2, 3, 2, 0.86);
-  border-left: 5px solid #d0f810;
-  color: #f7faf4;
-  font-size: 30px;
-  line-height: 1.42;
-}
-"""
+PROJECT_RUNTIME_COMMON = read_template("scripts/video_pipeline_common.py")
 
 
-CHECK_VOICE_ENV = dedent(
-    r"""
-    param(
-      [switch]$ShowHints
-    )
-
-    $ErrorActionPreference = "Stop"
-
-    $projectJson = Join-Path (Split-Path -Parent $PSScriptRoot) "content\project.json"
-    $localQwen = $null
-    if (Test-Path $projectJson) {
-      try {
-        $project = Get-Content -Raw -Encoding UTF8 $projectJson | ConvertFrom-Json
-        $localQwen = $project.voice_settings.local_qwen
-      } catch {
-        $localQwen = $null
-      }
-    }
-
-    $localQwenEnabled = [bool]($localQwen -and $localQwen.enabled)
-    $localQwenPython = if ($localQwen) { [string]$localQwen.python_executable } else { "" }
-    $localQwenHelper = if ($localQwen) { [string]$localQwen.helper_script } else { "" }
-    $localQwenModelDir = if ($localQwen) { [string]$localQwen.model_dir } else { "" }
-    $localQwenReady = $localQwenEnabled -and (Test-Path $localQwenPython) -and (Test-Path $localQwenModelDir)
-
-    [PSCustomObject]@{
-      local_qwen = [PSCustomObject]@{
-        enabled = $localQwenEnabled
-        python_executable = $localQwenPython
-        helper_script = $localQwenHelper
-        model_dir = $localQwenModelDir
-        ready = $localQwenReady
-      }
-      recommendation = if ($localQwenReady) {
-        "Local Qwen 12Hz is ready. Auto mode will prefer local Qwen and use one-pass master-track narration for Chinese projects."
-      } else {
-        "Local Qwen 12Hz is not ready. This project will fall back to Edge preview audio until model_dir is fixed."
-      }
-    } | ConvertTo-Json -Depth 4
-    """
-).strip() + "\n"
+GENERATE_TTS_PUBLISH = read_template("scripts/generate_tts_publish.py")
 
 
-QUICK_CHECK = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import json
-    import re
-    import shutil
-    import subprocess
-    import sys
-    import wave
-    from pathlib import Path
+GENERATE_TTS_EDGE = read_template("scripts/generate_tts_edge.py")
 
 
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument("--strict", action="store_true")
-        return parser.parse_args()
+QUICK_CHECK = read_template("scripts/quick_check.py")
 
 
-    def narration_text(item: dict) -> str:
-        for key in ("tts_text", "spoken_text", "voice_spoken", "narration_text", "voice"):
-            value = str(item.get(key) or "").strip()
-            if value:
-                return value
-        return ""
-
-
-    def cjk_count(text: str) -> int:
-        return len(re.findall(r"[\u3400-\u9fff]", text))
-
-
-    def audio_duration_sec(path: Path) -> float | None:
-        if path.suffix.lower() == ".wav":
-            try:
-                with wave.open(str(path), "rb") as audio:
-                    frames = audio.getnframes()
-                    rate = audio.getframerate()
-                return frames / float(rate or 1)
-            except wave.Error:
-                return None
-
-        try:
-            from mutagen.mp3 import MP3  # type: ignore
-
-            return float(MP3(str(path)).info.length)
-        except Exception:
-            pass
-
-        ffmpeg = shutil.which("ffmpeg") or r"C:\Program Files\File Converter\ffmpeg.exe"
-        if Path(ffmpeg).exists() or shutil.which("ffmpeg"):
-            proc = subprocess.run(
-                [ffmpeg, "-i", str(path)],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-            )
-            match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stdout)
-            if match:
-                hours, minutes, seconds = match.groups()
-                return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-        return None
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        hard_failures: list[str] = []
-        warnings: list[str] = []
-
-        project_path = root / "content" / "project.json"
-        segments_path = root / "content" / "segments.json"
-        notes_path = root / "publish_notes.md"
-        narration_path = root / "content" / "narration_polish.json"
-
-        for required in [project_path, segments_path, notes_path, narration_path]:
-            if not required.exists():
-                hard_failures.append(f"missing required file: {required}")
-
-        if hard_failures:
-            for item in hard_failures:
-                print(f"[FAIL] {item}")
-            sys.exit(1)
-
-        project = json.loads(project_path.read_text(encoding="utf-8-sig"))
-        segments = json.loads(segments_path.read_text(encoding="utf-8-sig"))
-
-        if not segments:
-            hard_failures.append("segments.json is empty; generate a beat-driven scene list before rendering")
-
-        provider = str(project.get("voice_provider", "local-qwen"))
-        voice_language = str(project.get("voice_language", "zh-CN")).lower()
-        workflow = project.get("voice_workflow", {}) or {}
-        voice_profile = project.get("voice_profile", {}) or {}
-        local_qwen = ((project.get("voice_settings") or {}).get("local_qwen") or {})
-        local_qwen_enabled = bool(local_qwen.get("enabled", False))
-        local_qwen_python = Path(str(local_qwen.get("python_executable") or "")) if local_qwen else Path()
-        local_qwen_model_dir = Path(str(local_qwen.get("model_dir") or "")) if local_qwen else Path()
-        local_qwen_ready = local_qwen_enabled and local_qwen_python.exists() and local_qwen_model_dir.exists()
-
-        if provider in {"preview-edge-tts", "edge-tts"}:
-            warnings.append("voice_provider 仍是预览级 TTS；适合粗剪，不建议直接发布")
-        elif provider == "local-qwen" and local_qwen_enabled and not local_qwen_ready:
-            warnings.append("voice_settings.local_qwen 已启用，但本地 Qwen 12Hz Python 或 model_dir 路径不存在")
-
-        if voice_language.startswith("zh") and workflow.get("accent_review_required", True):
-            if provider != "local-qwen" and str(voice_profile.get("review_status", "unreviewed")).lower() != "passed":
-                warnings.append("中文终版配音尚未通过听感验收；先确认没有外国人口音或明显翻译腔")
-
-        voice_locale = str(voice_profile.get("locale", "")).lower()
-        if voice_language.startswith("zh") and voice_locale and not voice_locale.startswith("zh"):
-            warnings.append(f"当前 voice_profile.locale={voice_locale}；中文旁白存在外国人口音风险")
-
-        for item in segments:
-            if item.get("type") == "slide":
-                html_path = root / item["html"]
-                if not html_path.exists():
-                    hard_failures.append(f"missing slide html: {html_path}")
-            if item.get("type") == "demo":
-                video_path = root / item["video"]
-                if not video_path.exists():
-                    placeholder_html = item.get("placeholder_html") or item.get("html")
-                    if placeholder_html and (root / placeholder_html).exists():
-                        warnings.append(
-                            f"segment {item.get('id')} demo 录像缺失；render_all 会先用占位场景 {placeholder_html} 顶上"
-                        )
-                    else:
-                        hard_failures.append(f"missing demo video and placeholder: {video_path}")
-            if "待由" in str(item.get("voice") or ""):
-                warnings.append(f"segment {item.get('id')} 仍是占位旁白，先完成 script-writer -> narration-polisher -> coordinator 的口播合并再出片")
-
-        if workflow.get("narration_mode") == "master-track-preferred":
-            audio_dir = root / "audio"
-            has_master = any((audio_dir / name).exists() for name in ("master.wav", "master.mp3"))
-            if not has_master:
-                warnings.append("当前项目偏好整段 master-track，但还没有生成 master audio")
-
-        if hard_failures:
-            for item in hard_failures:
-                print(f"[FAIL] {item}")
-            sys.exit(1)
-
-        for item in warnings:
-            print(f"[WARN] {item}")
-
-        print("[OK] project structure looks usable")
-        if warnings and args.strict:
-            sys.exit(2)
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
+GENERATE_QWEN_AB_AUDITION = read_template("scripts/generate_qwen_ab_audition.py")
 
 
 PUBLISH_NOTES_MARKER = (
     "- 内容研究默认走 outline -> depth -> detail -> narration polish 四段串行\n"
-        "- 主 agent 是 coordinator，只负责统筹、简单命令、合并和最终决策；内容、视觉、音频、装配和验收都交给 subagent\n"
+    "- 主 agent 是 coordinator，只负责统筹、简单命令、合并和最终决策；内容、视觉、音频、装配和验收都交给 subagent\n"
     "- 内容默认走 content-strategist -> script-writer -> narration-polisher；成稿后再润色，去掉 AI 人机味和翻译腔，不改主线判断\n"
-    "- scene 编译默认走 style contract -> shot intent -> Remotion React composition，不再走 HTML slide 渲染路径\n"
-    "- visual-architect 在 visual_asset_plan 内记录 benchmark 和 key_visual：借鉴认知模式，不复制画风；封面、片头、章节和结尾共享一个主视觉记忆点\n"
-    "- 风格只锁黑绿 + iOS 18-inspired frosted glass 的材质逻辑与层级，不锁固定模块或固定布局；视频 composition、动画、字幕、音频、时间轴和渲染默认交给 Remotion\n"
-    "- visual-architect 可调用 imagegen 生成视觉设计、爆炸图、机制图、动画素材和 B 站封面\n"
-    "- imagegen 负责高质量成图，包含中文大字、公式、标签、数字、代码和 UI 状态；visual-qa-fixer 逐字/逐项核对，不对就重生 imagegen 图\n"
+    "- scene 编译默认走 style contract -> shot intent -> visual ownership -> Remotion final assembly；不复用固定 Remotion 场景模板\n"
+    "- visual-architect 在 visual_asset_plan 内记录本期视觉策略、可选灵感来源和 key_visual：不得复制固定画风、配色、构图或转场\n"
+    "- 风格由本期内容、证据和受众生成，不锁固定品牌、固定配色、固定材质或固定布局；视频 composition、字幕、音频、时间轴和渲染默认交给 Remotion\n"
+    "- visual-architect 必须先为每个 scene 声明 visual_ownership_mode，再决定 imagegen、Manim/Blender/Three.js/Motion Canvas/scientific Python 或真实证据各自负责什么\n"
+    "- imagegen 可以负责高质量终图，也可以只作为 asset source 提供 cutout、纹理、背景、局部部件和风格 keyframe\n"
+    "- 正文解释场景必须有可追溯主体视觉来源：imagegen asset source/终图、sidecar render、真实截图/视频帧或其他可复现视觉资产；封面-only imagegen 不算通过\n"
+    "- 机制/冲突/证明场景必须根据本期概念选择能体现变量、因果、证据或边界变化的 motion strategy；只对 imagegen 图做 pan/zoom/push/fade 不算动画\n"
+    "- 动画或同步解释 shot 必须留下语义采样证据，可用 state triplet、setup/reveal/result、wide/detail/proof、camera path samples、sidecar frame manifest 或 data-frame manifest；frame samples 必须能关字幕看懂认知变化\n"
     "- visual-qa-fixer 必须读取实际 Remotion frame samples 和封面图，发现错字、缺字、乱码、重叠、白边、坏裁切或过期封面就直接修 Remotion 代码/图片并重渲染\n"
     "- production-engineer 合并配音和装配职责：默认走本地 Qwen 12Hz 整段单次合成，负责 Remotion props、渲染和导出\n"
-    "- 中文语速按上期 CUDA 成片校准：目标约 260 中文字/分钟，可接受区间 240-285；时长不匹配但内容和 QA 通过时不阻塞发布\n"
-        "- acceptance-reviewer 必须看多张实际截图、读 Remotion 代码和内容合同，并完整听完 master 音频；不自然、不真实、不像人会这么讲/这么展示都要打回\n"
+    "- 中文语速由本期内容、声线和 A/B 听感决定；时长不匹配但内容和 QA 通过时不阻塞发布\n"
+    "- acceptance-reviewer 必须看多张实际截图、读 Remotion 代码和内容合同，并完整听完 master 音频；不自然、不真实、不像人会这么讲/这么展示都要打回\n"
     "- 封面默认在本地 QA 通过且标题锁定后由 visual-architect 用 imagegen 生成，再由 visual-qa-fixer 看图修正；输出到 publish/cover.png，并在上传 B 站时一并上传且截图确认已回填\n"
 )
 
@@ -1441,7 +254,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--voice-provider",
         default="local-qwen",
-        choices=["local-qwen", "preview-edge-tts"],
+        choices=["local-qwen", "preview-edge-tts", "edge-preview", "edge-tts"],
     )
     parser.add_argument("--force", action="store_true")
     return parser.parse_args()
@@ -1475,6 +288,22 @@ def sync_publish_assets(root: Path, topic: str) -> None:
         write_text(cover_prompt, build_cover_prompt(topic))
 
 
+def patch_remotion_tsconfig(path: Path) -> None:
+    if not path.exists():
+        return
+    try:
+        config = json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError:
+        return
+    compiler_options = config.get("compilerOptions")
+    if not isinstance(compiler_options, dict):
+        return
+    if str(compiler_options.get("moduleResolution", "")).lower() != "node":
+        return
+    compiler_options["moduleResolution"] = "Bundler"
+    path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def sync_remotion_foundation(root: Path) -> None:
     remotion_dir = root / "remotion"
     src_dir = remotion_dir / "src"
@@ -1489,13 +318,34 @@ def sync_remotion_foundation(root: Path) -> None:
         remotion_dir / "tsconfig.json": REMOTION_TSCONFIG,
         src_dir / "index.ts": REMOTION_INDEX_TS,
         src_dir / "Root.tsx": REMOTION_ROOT_TSX,
-        src_dir / "Video.tsx": REMOTION_VIDEO_TSX,
         src_dir / "types.ts": REMOTION_TYPES_TS,
-        src_dir / "styles.css": REMOTION_STYLES_CSS,
     }
     for path, content in files.items():
         if not path.exists():
             write_text(path, content)
+    patch_remotion_tsconfig(remotion_dir / "tsconfig.json")
+    remove_known_remotion_scaffold(src_dir)
+
+
+def remove_known_remotion_scaffold(src_dir: Path) -> None:
+    video_path = src_dir / "Video.tsx"
+    styles_path = src_dir / "styles.css"
+    if video_path.exists():
+        source = video_path.read_text(encoding="utf-8-sig")
+        old_markers = [
+            "const clampText =",
+            "SemanticMotionScene",
+            "assetPlaceholder",
+            "variableTrack",
+            "semanticStage",
+        ]
+        if all(marker in source for marker in old_markers[:2]) and any(marker in source for marker in old_markers[2:]):
+            video_path.unlink()
+    if styles_path.exists():
+        source = styles_path.read_text(encoding="utf-8-sig")
+        old_markers = [".semanticPlate", ".variableTrack", ".assetPlaceholder", ".stateTriplet"]
+        if any(marker in source for marker in old_markers):
+            styles_path.unlink()
 
 
 def default_scene_prompt_basis(beat_id: str) -> dict:
@@ -1527,9 +377,6 @@ def patch_segments_json(root: Path) -> None:
         beat_id = str(item.get("id") or f"scene-{index:03d}")
         if item.get("id") != beat_id:
             item["id"] = beat_id
-            changed = True
-        if item.get("type") == "demo" and not item.get("placeholder_html") and item.get("html"):
-            item["placeholder_html"] = item["html"]
             changed = True
         shot_role = str(item.get("shot_role") or "").strip()
         if not shot_role:
@@ -1618,8 +465,26 @@ def make_narration_polish_beat(script_beat: dict) -> dict:
         "source_draft_ref": f"content/script_draft.json#{beat_id}",
         "spoken_goal": "待由 narration-polisher 在成稿后润色成自然、可口播、普通 B 站用户易懂的中文。",
         "polished_narration": "待由 narration-polisher 基于 script_draft 改写；不新增事实，不改主张。",
+        "tts_text": "",
+        "spoken_units": [],
         "plain_language_changes": [],
         "humanity_adjustments": ["减少翻译腔", "避免空泛口号", "避免过度书面语", "去掉明显 AI 人机味"],
+        "gpt_tone_audit": {
+            "status": "pending",
+            "hits": [],
+            "metrics": {
+                "template_hits_per_1000_chars": 0,
+                "written_register_hits_per_1000_chars": 0,
+                "max_sentence_cjk": 0,
+                "long_sentence_count": 0,
+                "empty_transition_count": 0,
+            },
+            "rewrite_required": False,
+            "rewrite_done": False,
+        },
+        "voice_contract_fit": {"status": "pending", "violations": []},
+        "spoken_timing_notes": {"pause_points": [], "emphasis_words": [], "tts_risk_words": []},
+        "dialogue_mode": {"enabled": False, "questioner_line": "", "explainer_line": "", "turn_job": ""},
         "locked_terms": [],
         "needs_content_revisit": False,
     }
@@ -1971,6 +836,30 @@ def sync_content_artifacts(root: Path) -> None:
     narration_constraints.setdefault("no_new_facts_without_source", True)
     narration_constraints.setdefault("spoken_chinese_required", True)
     narration_constraints.setdefault("plain_bilibili_audience_required", True)
+    narration_constraints.setdefault("must_rewrite_detected_gpt_cliches", True)
+    if "voice_contract_template" not in narration_polish:
+        narration_polish["voice_contract_template"] = {
+            "id": "content_derived_voice_contract",
+            "style_reference": "to_be_derived_from_this_episode",
+            "tone": "由本期主题、受众、证据和标题承诺决定；不得套固定人设或固定参考风格。",
+            "sentence_policy": "自然可口播，主语清楚；先讲观众要跟踪的关系，再给术语。",
+        }
+        narration_changed = True
+    if "persona_template" in narration_polish:
+        narration_polish.pop("persona_template", None)
+        narration_changed = True
+    if "optional_dialogue_mode" not in narration_polish:
+        narration_polish["optional_dialogue_mode"] = {
+            "mode": "optional-two-person-question-driven-explainer",
+            "questioner_role": "提出疑惑、误解、追问和观众可能卡住的地方；不负责卖关子。",
+            "explainer_role": "建立模型、纠偏、给证据和推进结论；不压住提问者。",
+            "turn_policy": "每轮对话必须推进一个认知动作：暴露误解、补变量、看证据、收边界或迁移规则。",
+        }
+        narration_changed = True
+    narration_polish.setdefault(
+        "gpt_cliche_patterns",
+        ["不是...而是...", "你可能以为...其实...", "这背后的关键是...", "让我们先来看看", "综上所述"],
+    )
     narration_beats = narration_polish.setdefault("beats", [])
     if not narration_beats or len(narration_beats) != len(script_draft["beats"]):
         narration_polish["beats"] = [make_narration_polish_beat(beat) for beat in script_draft["beats"]]
@@ -1985,8 +874,32 @@ def sync_content_artifacts(root: Path) -> None:
             narration_changed = True
         narration_beat.setdefault("spoken_goal", "待由 narration-polisher 在成稿后润色成自然、可口播、普通 B 站用户易懂的中文。")
         narration_beat.setdefault("polished_narration", "待由 narration-polisher 基于 script_draft 改写；不新增事实，不改主张。")
+        narration_beat.setdefault("tts_text", "")
+        narration_beat.setdefault("spoken_units", [])
         narration_beat.setdefault("plain_language_changes", [])
         narration_beat.setdefault("humanity_adjustments", ["减少翻译腔", "避免空泛口号", "避免过度书面语", "去掉明显 AI 人机味"])
+        narration_beat.setdefault(
+            "gpt_tone_audit",
+            {
+                "status": "pending",
+                "hits": [],
+                "metrics": {
+                    "template_hits_per_1000_chars": 0,
+                    "written_register_hits_per_1000_chars": 0,
+                    "max_sentence_cjk": 0,
+                    "long_sentence_count": 0,
+                    "empty_transition_count": 0,
+                },
+                "rewrite_required": False,
+                "rewrite_done": False,
+            },
+        )
+        narration_beat.setdefault("voice_contract_fit", {"status": "pending", "violations": []})
+        if "persona_fit" in narration_beat:
+            narration_beat.pop("persona_fit", None)
+            narration_changed = True
+        narration_beat.setdefault("spoken_timing_notes", {"pause_points": [], "emphasis_words": [], "tts_risk_words": []})
+        narration_beat.setdefault("dialogue_mode", {"enabled": False, "questioner_line": "", "explainer_line": "", "turn_job": ""})
         narration_beat.setdefault("locked_terms", [])
         narration_beat.setdefault("needs_content_revisit", False)
     narration_polish.setdefault(
@@ -2045,14 +958,43 @@ def sync_content_artifacts(root: Path) -> None:
                     "narrative_job": str(outline_beat.get("purpose") or "待由 coordinator 路由对应内容 owner 补齐这一拍的叙事职责。"),
                     "visual_goal": str(outline_beat.get("visual_focus") or "待定义这一拍的主视觉焦点。"),
                     "must_show": ["本页唯一关键结论"],
-                    "must_avoid": ["固定模板复用", "无关 glass 摆件"],
+                    "must_avoid": ["固定模板复用", "无关装饰"],
                     "chrome_level": "minimal",
-                    "motion_source": "from-primary-focus",
+                    "motion_source": "from-current-cognitive-change",
+                    "motion_verb": "",
                     "story_turn": "to-be-selected",
                     "viewer_question": str(outline_beat.get("viewer_question") or ""),
+                    "motion_strategy": "to-be-derived-from-content",
+                    "motion_strategy_rationale": "",
+                    "cognitive_mode": "to-be-derived-from-content",
+                    "cognitive_operation": "to-be-selected",
+                    "visual_ownership_mode": "to-be-selected",
+                    "visual_technology_choice": {"route": "to-be-selected", "reason": "match primary_variable and spoken triggers"},
+                    "why_this_tool": "",
+                    "what_imagegen_owns": "",
+                    "what_motion_engine_owns": "",
+                    "layer_manifest": [],
+                    "sync_contract": {"source": "choose when shot is sync-critical", "sample_evidence_options": ["state_triplet", "setup_reveal_result", "wide_detail_proof", "camera_path_samples", "sidecar_frame_manifest"]},
+                    "semantic_motion_assertion": {"semantic_motion_present": None, "push_only_animation_present": None, "viewer_track": "", "sample_evidence_required_when_sync_critical": True},
+                    "engine_provenance": {"scene_engine": "remotion_or_declared_sidecar", "asset_engine": "imagegen_asset_source_or_declared_owner", "generated_by": "visual-architect"},
+                    "ai_video_policy": {"ai_video_used": False, "allowed_only_for": "limited background/transition/key-shot with provenance and QA"},
+                    "animation_unit_sec": "content-derived",
+                    "semantic_motion_required": "to-be-decided-by-visual-architect",
+                    "spoken_triggers": [],
+                    "primary_variable": "",
+                    "viewer_should_track_variable": "",
+                    "motion_events": [],
+                    "arrow_events": [],
+                    "whiteboard_events": [],
+                    "mechanism_layer_events": [],
+                    "character_or_module_roles": [],
+                    "state_before": "",
+                    "state_mid": "",
+                    "state_after": "",
+                    "bad_animation_risks": [],
                     "primary_representation": "to-be-selected",
                     "base_visual_kind": "to-be-selected",
-                    "imagegen_text_required": True,
+                    "imagegen_text_required": "when imagegen owns exact text/symbols",
                     "imagegen_text_exactness_check": "visual-qa-required",
                     "evidence_mode": "to-be-selected",
                     "visual_truth_label": "to-be-labeled",
@@ -2060,7 +1002,7 @@ def sync_content_artifacts(root: Path) -> None:
                     "latex_required": False,
                     "proof_anchor_ref": "",
                     "boundary_label": "",
-                    "imagegen_direct_text_required": True,
+                    "imagegen_direct_text_required": "when imagegen owns exact text/symbols",
                     "scene_prompt_stub": "先锁这一拍的主结论，再决定需要哪种构图和少量功能层。",
                 }
             )
@@ -2075,14 +1017,43 @@ def sync_content_artifacts(root: Path) -> None:
             "narrative_job": str(outline_beat.get("purpose") or "待由 coordinator 路由对应内容 owner 补齐这一拍的叙事职责。"),
             "visual_goal": str(outline_beat.get("visual_focus") or "待定义这一拍的主视觉焦点。"),
             "must_show": ["本页唯一关键结论"],
-            "must_avoid": ["固定模板复用", "无关 glass 摆件"],
+            "must_avoid": ["固定模板复用", "无关装饰"],
             "chrome_level": "minimal",
-            "motion_source": "from-primary-focus",
+            "motion_source": "from-current-cognitive-change",
+            "motion_verb": "",
             "story_turn": "to-be-selected",
             "viewer_question": str(outline_beat.get("viewer_question") or ""),
+            "motion_strategy": "to-be-derived-from-content",
+            "motion_strategy_rationale": "",
+            "cognitive_mode": "to-be-derived-from-content",
+            "cognitive_operation": "to-be-selected",
+            "visual_ownership_mode": "to-be-selected",
+            "visual_technology_choice": {"route": "to-be-selected", "reason": "match primary_variable and spoken triggers"},
+            "why_this_tool": "",
+            "what_imagegen_owns": "",
+            "what_motion_engine_owns": "",
+            "layer_manifest": [],
+            "sync_contract": {"source": "choose when shot is sync-critical", "sample_evidence_options": ["state_triplet", "setup_reveal_result", "wide_detail_proof", "camera_path_samples", "sidecar_frame_manifest"]},
+            "semantic_motion_assertion": {"semantic_motion_present": None, "push_only_animation_present": None, "viewer_track": "", "sample_evidence_required_when_sync_critical": True},
+            "engine_provenance": {"scene_engine": "remotion_or_declared_sidecar", "asset_engine": "imagegen_asset_source_or_declared_owner", "generated_by": "visual-architect"},
+            "ai_video_policy": {"ai_video_used": False, "allowed_only_for": "limited background/transition/key-shot with provenance and QA"},
+            "animation_unit_sec": "content-derived",
+            "semantic_motion_required": "to-be-decided-by-visual-architect",
+            "spoken_triggers": [],
+            "primary_variable": "",
+            "viewer_should_track_variable": "",
+            "motion_events": [],
+            "arrow_events": [],
+            "whiteboard_events": [],
+            "mechanism_layer_events": [],
+            "character_or_module_roles": [],
+            "state_before": "",
+            "state_mid": "",
+            "state_after": "",
+            "bad_animation_risks": [],
             "primary_representation": "to-be-selected",
             "base_visual_kind": "to-be-selected",
-            "imagegen_text_required": True,
+            "imagegen_text_required": "when imagegen owns exact text/symbols",
             "imagegen_text_exactness_check": "visual-qa-required",
             "evidence_mode": "to-be-selected",
             "visual_truth_label": "to-be-labeled",
@@ -2090,7 +1061,7 @@ def sync_content_artifacts(root: Path) -> None:
             "latex_required": False,
             "proof_anchor_ref": "",
             "boundary_label": "",
-            "imagegen_direct_text_required": True,
+            "imagegen_direct_text_required": "when imagegen owns exact text/symbols",
             "scene_prompt_stub": "先锁这一拍的主结论，再决定需要哪种构图和少量功能层。",
         }
         for key, value in defaults.items():
@@ -2110,10 +1081,20 @@ def sync_content_artifacts(root: Path) -> None:
         visual_asset_plan = json.loads(visual_asset_plan_path.read_text(encoding="utf-8-sig"))
         default_visual_asset_plan = build_visual_asset_plan_data(topic)
         visual_asset_plan_changed = False
-        for key in ("visual_benchmark", "key_visual"):
+        for key in ("visual_benchmark", "technology_spike", "key_visual", "asset_jobs", "scene_visual_ownership_policy", "technology_escalation_policy"):
             if key not in visual_asset_plan:
                 visual_asset_plan[key] = default_visual_asset_plan[key]
                 visual_asset_plan_changed = True
+        animation_plan = visual_asset_plan.setdefault("animation_plan", {})
+        default_animation_plan = default_visual_asset_plan.get("animation_plan", {})
+        if not isinstance(animation_plan, dict):
+            visual_asset_plan["animation_plan"] = default_animation_plan
+            visual_asset_plan_changed = True
+        elif isinstance(default_animation_plan, dict):
+            for key, value in default_animation_plan.items():
+                if key not in animation_plan:
+                    animation_plan[key] = value
+                    visual_asset_plan_changed = True
         source_contracts = visual_asset_plan.setdefault("source_contracts", {})
         for stale_key in ("visual_" + "benchmark_contract", "key_" + "visual_contract"):
             if stale_key in source_contracts:
@@ -2124,10 +1105,21 @@ def sync_content_artifacts(root: Path) -> None:
                 source_contracts[key] = value
                 visual_asset_plan_changed = True
         asset_rules = visual_asset_plan.setdefault("asset_rules", {})
+        if isinstance(asset_rules, dict) and "asset_jobs" in asset_rules:
+            legacy_jobs = asset_rules.pop("asset_jobs")
+            visual_asset_plan_changed = True
+            if isinstance(legacy_jobs, list) and all(isinstance(item, dict) for item in legacy_jobs):
+                top_level_jobs = visual_asset_plan.setdefault("asset_jobs", [])
+                if isinstance(top_level_jobs, list):
+                    top_level_jobs.extend(legacy_jobs)
+            else:
+                asset_rules.setdefault("asset_job_types", legacy_jobs)
         for stale_key in (
             "must_" + "over" + "lay_structurally",
             "truth_" + "over" + "lay_plan",
             "annotation_" + "over" + "lay_required",
+            "body_imagegen_publish_gate",
+            "must_render_directly_with_imagegen",
         ):
             if stale_key in asset_rules:
                 del asset_rules[stale_key]
@@ -2136,6 +1128,9 @@ def sync_content_artifacts(root: Path) -> None:
             if key not in asset_rules:
                 asset_rules[key] = value
                 visual_asset_plan_changed = True
+        if asset_rules.get("default_stack") == ["imagegen_direct_render", "visual_qa", "regenerate_if_text_or_symbols_fail"]:
+            asset_rules["default_stack"] = default_visual_asset_plan["asset_rules"]["default_stack"]
+            visual_asset_plan_changed = True
         if visual_asset_plan_changed:
             visual_asset_plan_path.write_text(json.dumps(visual_asset_plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     screenshot_plan_path = root / "content" / "screenshot_plan.json"
@@ -2150,507 +1145,62 @@ def sync_content_artifacts(root: Path) -> None:
             json.dumps(build_visual_qa_report_data(topic), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+    else:
+        visual_qa = json.loads(visual_qa_report_path.read_text(encoding="utf-8-sig"))
+        default_visual_qa = build_visual_qa_report_data(topic)
+        visual_qa_changed = False
+        for key, value in default_visual_qa.items():
+            if key not in visual_qa:
+                visual_qa[key] = value
+                visual_qa_changed = True
+        for key, value in default_visual_qa.get("constraints", {}).items():
+            constraints = visual_qa.setdefault("constraints", {})
+            if isinstance(constraints, dict) and key not in constraints:
+                constraints[key] = value
+                visual_qa_changed = True
+            if isinstance(constraints, dict) and constraints.get("imagegen_body_assets_required_for_semantic_scenes") is True:
+                constraints["imagegen_body_assets_required_for_semantic_scenes"] = False
+                constraints["body_visual_sources_required_for_semantic_scenes"] = True
+                visual_qa_changed = True
+        if visual_qa.get("imagegen_body_assets_required") is True:
+            visual_qa["imagegen_body_assets_required"] = False
+            visual_qa["body_visual_sources_required"] = True
+            visual_qa_changed = True
+        must_check = visual_qa.setdefault("must_check", [])
+        if isinstance(must_check, list):
+            for item in default_visual_qa.get("must_check", []):
+                if item not in must_check:
+                    must_check.append(item)
+                    visual_qa_changed = True
+        if visual_qa_changed:
+            visual_qa_report_path.write_text(json.dumps(visual_qa, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     acceptance_report_path = root / "content" / "acceptance_report.json"
     if not acceptance_report_path.exists():
         acceptance_report_path.write_text(
             json.dumps(build_acceptance_report_data(topic), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-
-
-PROJECT_RUNTIME_COMMON = dedent(
-    r"""
-    from __future__ import annotations
-
-    import json
-    import os
-    import re
-    from pathlib import Path
-
-
-    AUDIO_EXTENSIONS = (".wav", ".mp3")
-    SPOKEN_TEXT_KEYS = ("tts_text", "spoken_text", "voice_spoken", "narration_text", "voice")
-
-
-    def load_project(root: Path) -> tuple[dict, list[dict]]:
-        project = json.loads((root / "content" / "project.json").read_text(encoding="utf-8-sig"))
-        segments = json.loads((root / "content" / "segments.json").read_text(encoding="utf-8-sig"))
-        return project, segments
-
-
-    def target_language(project: dict) -> str:
-        return str(project.get("voice_language") or "zh-CN")
-
-
-    def is_chinese_target(project: dict) -> bool:
-        return target_language(project).lower().startswith("zh")
-
-
-    def local_qwen_config(project: dict) -> dict:
-        return ((project.get("voice_settings") or {}).get("local_qwen") or {})
-
-
-    def local_qwen_ready(project: dict) -> bool:
-        cfg = local_qwen_config(project)
-        if not bool(cfg.get("enabled", False)):
-            return False
-        python_executable = Path(str(cfg.get("python_executable") or ""))
-        model_dir = Path(str(cfg.get("model_dir") or ""))
-        return python_executable.exists() and model_dir.exists()
-
-
-    def narration_mode(project: dict) -> str:
-        workflow = project.get("voice_workflow", {}) or {}
-        return str(workflow.get("narration_mode") or "master-track-preferred")
-
-
-    def audio_candidates(root: Path, seg_id: str) -> list[Path]:
-        return [root / "audio" / f"{seg_id}{ext}" for ext in AUDIO_EXTENSIONS]
-
-
-    def find_existing_audio(root: Path, seg_id: str) -> Path | None:
-        for candidate in audio_candidates(root, seg_id):
-            if candidate.exists():
-                return candidate
-        return None
-
-
-    def find_existing_master_audio(root: Path) -> Path | None:
-        for name in ("master.wav", "master.mp3"):
-            candidate = root / "audio" / name
-            if candidate.exists():
-                return candidate
-        return None
-
-
-    def normalize_narration_text(text: str, language: str = "zh-CN") -> str:
-        cleaned = str(text or "")
-        if not cleaned:
-            return ""
-        cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
-        cleaned = cleaned.replace("\u3000", " ").replace("\xa0", " ")
-        cleaned = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", cleaned)
-        cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
-        cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
-        cleaned = re.sub(r"(?m)^\s{0,3}(?:[-*•]|\d+\.)\s+", "", cleaned)
-        cleaned = re.sub(r"[ \t]+", " ", cleaned)
-        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
-        cleaned = re.sub(r"\.\.\.+", "……", cleaned)
-        cleaned = re.sub(r"([。！？；，、,.!?;:])\1+", r"\1", cleaned)
-        cleaned = re.sub(r"\s+\n", "\n", cleaned)
-        cleaned = re.sub(r"\n\s+", "\n", cleaned)
-        if language.lower().startswith("zh"):
-            cleaned = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", cleaned)
-            cleaned = re.sub(r"\s+(?=[，。！？；：、])", "", cleaned)
-            cleaned = re.sub(r"(?<=[（《“])\s+", "", cleaned)
-        return cleaned.strip()
-
-
-    def segment_narration_text(segment: dict, project: dict | None = None) -> str:
-        for key in SPOKEN_TEXT_KEYS:
-            value = str(segment.get(key) or "").strip()
-            if value:
-                language = target_language(project or {}) if project else "zh-CN"
-                return normalize_narration_text(value, language=language)
-        return ""
-
-
-    def join_voice_blocks(segments: list[dict], project: dict | None = None) -> str:
-        parts = [segment_narration_text(item, project) for item in segments]
-        return "\n\n".join(part for part in parts if part)
-    """
-).strip() + "\n"
-
-
-GENERATE_TTS_PUBLISH = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import asyncio
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    from video_pipeline_common import (
-        load_project,
-        local_qwen_ready,
-    )
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument(
-            "--provider",
-            default="auto",
-            choices=["auto", "local-qwen", "edge-preview"],
-        )
-        parser.add_argument("--force", action="store_true")
-        return parser.parse_args()
-
-
-    def choose_provider(root: Path, project: dict, segments: list[dict], requested: str) -> str:
-        if requested != "auto":
-            return requested
-        if local_qwen_ready(project):
-            return "local-qwen"
-        return "edge-preview"
-
-
-    def run_local_qwen(root: Path, force: bool) -> None:
-        cmd = [sys.executable, str(root / "scripts" / "generate_tts_local_qwen.py"), "--root", str(root)]
-        if force:
-            cmd.append("--force")
-        subprocess.run(cmd, check=True)
-
-
-    def run_edge_preview(root: Path, force: bool) -> None:
-        cmd = [sys.executable, str(root / "scripts" / "generate_tts_edge.py"), "--root", str(root)]
-        if force:
-            cmd.append("--force")
-        subprocess.run(cmd, check=True)
-
-
-    async def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project, segments = load_project(root)
-        provider = choose_provider(root, project, segments, args.provider)
-
-        if provider == "local-qwen":
-            print("[tts] provider=local-qwen")
-            run_local_qwen(root, args.force)
-            return
-
-        print("[tts] provider=edge-preview")
-        run_edge_preview(root, args.force)
-
-
-    if __name__ == "__main__":
-        asyncio.run(main())
-    """
-).strip() + "\n"
-
-
-PREPARE_WEB_TTS_MANIFEST = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    from pathlib import Path
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        return parser.parse_args()
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        raise RuntimeError(
-            "prepare_web_tts_manifest.py has been removed from video-maker. "
-            "This skill now uses local Qwen 12Hz or Edge preview only."
-        )
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
-
-
-GENERATE_TTS_EDGE = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import asyncio
-    from pathlib import Path
-
-    import edge_tts
-
-    from video_pipeline_common import join_voice_blocks, load_project
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument("--force", action="store_true")
-        return parser.parse_args()
-
-
-    async def synthesize(text: str, out_path: Path, voice: str, rate: str, pitch: str) -> None:
-        communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch)
-        await communicate.save(str(out_path))
-
-
-    async def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        project, segments = load_project(root)
-        edge_cfg = ((project.get("voice_settings") or {}).get("edge_preview") or {})
-        voice = str(edge_cfg.get("voice") or "zh-CN-XiaoxiaoNeural")
-        rate = str(edge_cfg.get("rate") or "+2%")
-        pitch = str(edge_cfg.get("pitch") or "+0Hz")
-
-        out_dir = root / "audio"
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        out_path = out_dir / "master.mp3"
-        if out_path.exists() and not args.force:
-            print(f"[skip] {out_path}")
-            return
-        text = join_voice_blocks(segments, project)
-        await synthesize(text, out_path, voice, rate, pitch)
-        print(f"[ok] {out_path}")
-
-
-    if __name__ == "__main__":
-        asyncio.run(main())
-    """
-).strip() + "\n"
-
-
-QUICK_CHECK = dedent(
-    r"""
-    from __future__ import annotations
-
-    import argparse
-    import json
-    import re
-    import shutil
-    import subprocess
-    import sys
-    import wave
-    from pathlib import Path
-
-    from video_pipeline_common import (
-        find_existing_master_audio,
-        load_project,
-    )
-
-
-    def parse_args() -> argparse.Namespace:
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--root", required=True)
-        parser.add_argument("--strict", action="store_true")
-        return parser.parse_args()
-
-
-    def narration_text(item: dict) -> str:
-        for key in ("tts_text", "spoken_text", "voice_spoken", "narration_text", "voice"):
-            value = str(item.get(key) or "").strip()
-            if value:
-                return value
-        return ""
-
-
-    def cjk_count(text: str) -> int:
-        return len(re.findall(r"[\u3400-\u9fff]", text))
-
-
-    def audio_duration_sec(path: Path) -> float | None:
-        if path.suffix.lower() == ".wav":
-            try:
-                with wave.open(str(path), "rb") as audio:
-                    frames = audio.getnframes()
-                    rate = audio.getframerate()
-                return frames / float(rate or 1)
-            except wave.Error:
-                return None
-
-        try:
-            from mutagen.mp3 import MP3  # type: ignore
-
-            return float(MP3(str(path)).info.length)
-        except Exception:
-            pass
-
-        ffmpeg = shutil.which("ffmpeg") or r"C:\Program Files\File Converter\ffmpeg.exe"
-        if Path(ffmpeg).exists() or shutil.which("ffmpeg"):
-            proc = subprocess.run(
-                [ffmpeg, "-i", str(path)],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-            )
-            match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stdout)
-            if match:
-                hours, minutes, seconds = match.groups()
-                return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-        return None
-
-
-    def main() -> None:
-        args = parse_args()
-        root = Path(args.root).resolve()
-        hard_failures: list[str] = []
-        warnings: list[str] = []
-
-        project_path = root / "content" / "project.json"
-        problem_path = root / "content" / "problem_contract.json"
-        audience_path = root / "content" / "audience_contract.json"
-        opening_path = root / "content" / "opening_contract.json"
-        meaning_path = root / "content" / "meaning_contract.json"
-        evidence_path = root / "content" / "evidence_map.json"
-        script_draft_path = root / "content" / "script_draft.json"
-        narration_path = root / "content" / "narration_polish.json"
-        segments_path = root / "content" / "segments.json"
-        notes_path = root / "publish_notes.md"
-        outline_path = root / "content" / "outline_plan.json"
-        depth_path = root / "content" / "depth_contract.json"
-        detail_path = root / "content" / "detail_weave.json"
-        style_contract_path = root / "content" / "style_contract.json"
-        shot_intents_path = root / "content" / "shot_intents.json"
-        visual_asset_plan_path = root / "content" / "visual_asset_plan.json"
-        screenshot_plan_path = root / "content" / "screenshot_plan.json"
-        visual_qa_report_path = root / "content" / "visual_qa_report.json"
-        acceptance_report_path = root / "content" / "acceptance_report.json"
-        remotion_dir = root / "remotion"
-        remotion_entry_path = remotion_dir / "src" / "index.ts"
-        remotion_video_path = remotion_dir / "src" / "Video.tsx"
-        remotion_package_path = remotion_dir / "package.json"
-
-        for required in [
-            project_path,
-            problem_path,
-            audience_path,
-            opening_path,
-            meaning_path,
-            evidence_path,
-            script_draft_path,
-            narration_path,
-            segments_path,
-            notes_path,
-            outline_path,
-            depth_path,
-            detail_path,
-            style_contract_path,
-            shot_intents_path,
-            visual_asset_plan_path,
-            screenshot_plan_path,
-            visual_qa_report_path,
-            acceptance_report_path,
-            remotion_entry_path,
-            remotion_video_path,
-            remotion_package_path,
-        ]:
-            if not required.exists():
-                hard_failures.append(f"missing required file: {required}")
-
-        if hard_failures:
-            for item in hard_failures:
-                print(f"[FAIL] {item}")
-            sys.exit(1)
-
-        project, segments = load_project(root)
-        shot_intents = json.loads(shot_intents_path.read_text(encoding="utf-8-sig"))
-        style_contract = json.loads(style_contract_path.read_text(encoding="utf-8-sig"))
-
-        if not segments:
-            hard_failures.append("segments.json is empty; generate a beat-driven scene list before rendering")
-        if str(style_contract.get("prompt_mode") or "") != "style-not-template":
-            warnings.append("style_contract.json 没有明确声明 style-not-template；可能会重新滑回固定模板思路。")
-
-        provider = str(project.get("voice_provider", "local-qwen"))
-        voice_language = str(project.get("voice_language", "zh-CN")).lower()
-        workflow = project.get("voice_workflow", {}) or {}
-        voice_profile = project.get("voice_profile", {}) or {}
-        local_qwen = ((project.get("voice_settings") or {}).get("local_qwen") or {})
-        local_qwen_enabled = bool(local_qwen.get("enabled", False))
-        local_qwen_python = Path(str(local_qwen.get("python_executable") or "")) if local_qwen else Path()
-        local_qwen_model_dir = Path(str(local_qwen.get("model_dir") or "")) if local_qwen else Path()
-        local_qwen_ready = local_qwen_enabled and local_qwen_python.exists() and local_qwen_model_dir.exists()
-
-        if provider in {"preview-edge-tts", "edge-tts"}:
-            warnings.append("voice_provider 仍是预览级 TTS，适合粗剪，不建议直接发布。")
-        elif provider == "local-qwen" and local_qwen_enabled and not local_qwen_ready:
-            warnings.append("voice_settings.local_qwen 已启用，但本地 Qwen 12Hz Python 或 model_dir 路径不存在。")
-
-        if voice_language.startswith("zh") and workflow.get("accent_review_required", True):
-            if provider != "local-qwen" and str(voice_profile.get("review_status", "unreviewed")).lower() != "passed":
-                warnings.append("中文终版配音尚未通过听感验收；先确认没有外国人口音或明显翻译腔。")
-
-        voice_locale = str(voice_profile.get("locale", "")).lower()
-        if voice_language.startswith("zh") and voice_locale and not voice_locale.startswith("zh"):
-            warnings.append(f"当前 voice_profile.locale={voice_locale}；中文旁白存在外国人口音风险。")
-
-        render_pipeline = project.get("render_pipeline", {}) or {}
-        if str(render_pipeline.get("engine") or "").lower() != "remotion":
-            hard_failures.append("render_pipeline.engine must be remotion; legacy slide/html assembly is no longer the production path.")
-
-        for item in segments:
-            if item.get("type") == "slide":
-                warnings.append(f"segment {item.get('id')} still uses legacy type=slide; treat it as a Remotion scene before final render.")
-            if item.get("type") == "demo":
-                video_path = root / item["video"]
-                if not video_path.exists():
-                    placeholder_html = item.get("placeholder_html") or item.get("html")
-                    if placeholder_html and (root / placeholder_html).exists():
-                        warnings.append(f"segment {item.get('id')} demo 录像缺失；Remotion 可先用占位场景信息顶上，但不要把 HTML 当终版渲染路径。")
-                    else:
-                        hard_failures.append(f"missing demo video and placeholder: {video_path}")
-            if "待由" in str(item.get("voice") or ""):
-                warnings.append(f"segment {item.get('id')} 仍是占位旁白；先完成 content compile 再出片。")
-            if not str(item.get("shot_role") or "").strip():
-                hard_failures.append(f"segment {item.get('id')} 缺少 shot_role；scene compiler 必须按镜头职责而不是页面模板工作。")
-            if not isinstance(item.get("scene_prompt_basis"), dict):
-                hard_failures.append(f"segment {item.get('id')} 缺少 scene_prompt_basis；无法追溯 style contract -> shot intent -> scene prompt 链路。")
-            elif str((item.get("scene_prompt_basis") or {}).get("style_contract") or "") != "content/style_contract.json":
-                warnings.append(f"segment {item.get('id')} 的 style_contract 引用异常；检查 scene_prompt_basis。")
-
-        intent_beats = shot_intents.get("beats")
-        if not isinstance(intent_beats, list) or not intent_beats:
-            hard_failures.append("shot_intents.json 为空；coordinator 需要先把 beat 职责路由给 visual/content owner 编译成 shot intent。")
-        elif len(intent_beats) != len(segments):
-            warnings.append("shot_intents.json 与 segments.json 数量不一致；可能存在未对齐的镜头职责。")
-
-        master_audio = find_existing_master_audio(root)
-        if workflow.get("narration_mode") == "master-track-preferred" and not master_audio:
-            warnings.append("当前项目要求整段 master-track，但还没有生成 master audio。")
-        elif master_audio:
-            duration = audio_duration_sec(master_audio)
-            total_cjk = cjk_count("\n".join(narration_text(item) for item in segments))
-            target_cpm = int(local_qwen.get("target_cjk_chars_per_minute") or 260)
-            min_cpm = int(local_qwen.get("acceptable_cjk_chars_per_minute_min") or 240)
-            max_cpm = int(local_qwen.get("acceptable_cjk_chars_per_minute_max") or 285)
-            if duration and total_cjk:
-                actual_cpm = total_cjk / (duration / 60.0)
-                if actual_cpm < min_cpm or actual_cpm > max_cpm:
-                    warnings.append(
-                        f"master audio 语速偏离参考：约 {actual_cpm:.0f} 中文字/分钟，目标 {target_cpm}，可接受区间 {min_cpm}-{max_cpm}；若内容、中文听感、视觉 QA 和发布资产都通过，可直接发布。"
-                    )
-            full_review_status = str(voice_profile.get("full_audio_review_status") or "unreviewed").lower()
-            if voice_language.startswith("zh") and full_review_status != "passed":
-                warnings.append(
-                    "中文终版必须完整听完 master 音频并确认全程不是乱码/火星语/外语/无意义音节、语速不过慢；voice_profile.full_audio_review_status 仍未 passed。"
-                )
-
-        if hard_failures:
-            for item in hard_failures:
-                print(f"[FAIL] {item}")
-            sys.exit(1)
-
-        for item in warnings:
-            print(f"[WARN] {item}")
-
-        print("[OK] project structure looks usable")
-        if warnings and args.strict:
-            sys.exit(2)
-
-
-    if __name__ == "__main__":
-        main()
-    """
-).strip() + "\n"
-
+    else:
+        acceptance = json.loads(acceptance_report_path.read_text(encoding="utf-8-sig"))
+        default_acceptance = build_acceptance_report_data(topic)
+        acceptance_changed = False
+        for key, value in default_acceptance.items():
+            if key not in acceptance:
+                acceptance[key] = value
+                acceptance_changed = True
+        must_pass = acceptance.setdefault("must_pass", [])
+        if isinstance(must_pass, list):
+            for gate in default_acceptance.get("must_pass", []):
+                if gate not in must_pass:
+                    must_pass.append(gate)
+                    acceptance_changed = True
+        if acceptance_changed:
+            acceptance_report_path.write_text(json.dumps(acceptance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 def merge_project_json(path: Path, provider: str) -> None:
     project = json.loads(path.read_text(encoding="utf-8-sig"))
+    if isinstance(project.get("topic"), str):
+        project["topic"] = normalize_cli_text(project["topic"])
     project = apply_project_defaults(project, voice_provider=provider)
     path.write_text(json.dumps(project, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -2677,6 +1227,7 @@ def main() -> None:
     write_text(scripts_dir / "prepare_publish_job.py", PREPARE_PUBLISH_JOB)
     write_text(scripts_dir / "record_voice_profile.py", RECORD_VOICE_PROFILE)
     write_text(scripts_dir / "generate_tts_edge.py", GENERATE_TTS_EDGE)
+    write_text(scripts_dir / "generate_qwen_ab_audition.py", GENERATE_QWEN_AB_AUDITION)
     write_text(scripts_dir / "generate_tts_local_qwen.py", GENERATE_TTS_LOCAL_QWEN)
     write_text(scripts_dir / "prepare_remotion_props.py", PREPARE_REMOTION_PROPS)
     write_text(scripts_dir / "render_remotion.ps1", RENDER_REMOTION)

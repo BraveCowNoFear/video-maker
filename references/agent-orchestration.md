@@ -1,6 +1,6 @@
 # Agent Orchestration For AI Explainers
 
-这份文档定义 `video-maker` 的执行架构。目标是少角色、清边界、可打回：主 agent 只做协调，核心生产交给 7 个 subagent。
+这份文档定义 `video-maker` 的执行架构。目标是少角色、清边界、可打回：主 agent 只做协调，核心生产交给 7 个生产角色，但当前环境同时活跃 subagents 上限为 6。
 
 ## Coordinator
 
@@ -23,7 +23,11 @@
 - 自己写验收报告
 - 在不能委派时假装自己是所有角色
 
-如果当前环境不能委派 subagent，`coordinator` 只生成任务包并暂停或请求授权。
+委派后端按顺序尝试：原生 `spawn_agent`、已配置的其他委派后端（例如 OpenSpace）、可用的 `codex exec` 子进程。只有全部不可用时，`coordinator` 才生成任务包并报告 blocker。
+
+在 Codex Desktop 中，实际工具可能只暴露 `worker` / `explorer` / `default` 等通用 agent 类型；这不代表不能委派。用通用 agent 类型承载下面的角色提示词即可。全局 `AGENTS.md` 已授权在需要时使用 subagents，因此 `video-maker` 任务默认按本编排实际 spawn/协调 subagents。
+
+活跃上限规则：内容和制作阶段最多同时保留 6 个 subagents；真实发布阶段如果需要 `publish-ui-worker`，coordinator 必须先关闭或等待一个已完成核心 subagent，再启动 `publish-ui-worker`。通常在 `acceptance-reviewer` 写出 go/no-go 后关闭它，或在 production handoff 完成后关闭 `production-engineer`。
 
 ## Core Subagents
 
@@ -36,7 +40,6 @@
 - 用户主题与限制
 - 可用资料、样片、来源或研究笔记
 - `references/science-explainer-principles.md`
-- `references/bilibili-science-benchmark.md`
 
 输出：
 
@@ -145,7 +148,6 @@
 - `content/shot_intents.json`
 - `references/explainer-visual-asset-rules.md`
 - `references/imagegen-2-visual-playbook.md`
-- `references/quiet-glass-lab-v3.md`
 - `remotion-best-practices` skill
 - `web-design-engineer` skill, only for visual taste support when useful
 
@@ -154,7 +156,7 @@
 - `content/style_contract.json`
 - `content/shot_intents.json`
 - `content/visual_asset_plan.json`
-- Remotion scene code / motion CSS / visual assets
+- final composition code / sidecar renders / visual assets
 - 本地 QA 后的 `publish/cover.png`
 
 必须完成：
@@ -162,16 +164,24 @@
 - 在 `visual_asset_plan` 内写 `visual_benchmark` 和 `key_visual`：借鉴哪类视觉表达、借它的认知动作、不复制什么、整期主物体、封面承诺、复用计划和缩略图可读性
 - 每个 beat 声明 `visual_job`: `orient` / `compare` / `explain` / `prove` / `hedge`
 - 每个 beat 声明 `story_turn`: `false_easy_answer` / `contradiction` / `mechanism_model` / `proof_anchor` / `boundary` / `transfer_rule`
-- 每个 beat 声明 `primary_representation`: `imagegen` / `remotion` / `react-css` / `latex` / `animation` / `real-screenshot` / `hybrid`
+- 每个 beat 声明 `primary_representation`: `imagegen` / `hybrid` / `animation` / `real-screenshot` / `latex-source` / `composition`
+- 每个 scene 先声明 `visual_ownership_mode`: `imagegen_owned_scene` / `code_or_sidecar_owned_scene` / `layered_hybrid_scene`，并写清 `what_imagegen_owns`、`what_motion_engine_owns` 和必要的 `layer_manifest`
+- 每个非平凡 beat 说明它要让观众看见的认知变化、视觉 owner、可复现视觉来源和 QA 证据；如果它依赖动画、推导、变量变化、镜头路径或证据揭示，再写对应的 sync / sample evidence
+- 对 `contradiction`、`mechanism_model`、`proof_anchor`，不得交付 static-card-only 场景；必须选择叙事分镜、白板推演、连续变量动画或真实 proof screenshot
 - 让画面承担认知工作，不用壁纸式氛围图撑场
-- `imagegen` 直接生成高质量成图，包括短中文、公式、代码、标签、数字、来源和 UI 状态
+- 如果选择 `imagegen_owned_scene`，`imagegen` 直接生成高质量成图，包括流程图、系统图、机制图、剖面/爆炸图、短中文、公式、代码、标签、数字、来源和 UI 状态；Remotion 只做 reveal、mask、highlight、字幕和时间轴
+- 如果选择 `code_or_sidecar_owned_scene`，Manim / Motion Canvas / Three.js / Blender / scientific Python 或其他 sidecar 拥有公式、变量、几何、3D 机制、数据帧或物理运动；imagegen 只能作为 `asset_source`，提供 cutout、纹理、背景、材质、局部部件或风格 keyframe
 - 为每张 imagegen 位图声明 `asset_job` 和需要逐项核对的 `text_symbol_targets`
+- 为每个解释 scene 写 `motion_events` / `arrow_events` / `whiteboard_events` / `mechanism_layer_events`；只做 pan/zoom/push-in 的 imagegen plate 直接打回
+- 公式推导、几何、状态空间、矩阵、积分、概率分布、连续变量优先评估 Manim / Motion Canvas；机械结构、空间尺度、流体、材料、装置运动、相机路径和物理状态变化优先评估 Blender / Three.js；数据曲线、轨迹、矢量场、网格、点云或仿真帧优先评估 Matplotlib / PyVista / scientific Python
+- 正文语义场景必须产出真实主体视觉来源：`assets/imagegen/*` asset source 或终图、sidecar render、真实截图/视频帧或其他可复现视觉资产；只生成封面或只写计划不算完成
+- `content/visual_asset_plan.json` 的 `asset_jobs` 必须记录每个正文主体视觉来源的 scene id、asset 路径、provider/source/prompt/render provenance 和 QA 风险；空列表或字符串占位直接打回
 - 利用 imagegen 做触感锚点、尺度场景、机制图、对比关键视觉和封面，让前端场景更有空间感和记忆点
 
 不要做：
 
 - 改事实和主张
-- 用粗糙 SVG 或占位图冒充应由 imagegen 承担的高质量视觉资产
+- 用占位图冒充应由 imagegen 或 sidecar 承担的高质量视觉资产
 - 让 coordinator 绕过视觉 owner 调用 imagegen
 
 ### 5. `visual-qa-fixer`
@@ -191,7 +201,7 @@
 
 输出：
 
-- 修正后的 Remotion React/CSS / visual assets
+- 修正后的编排代码 / visual assets
 - 必要时重新生成或重做的 `publish/cover.png`
 - 重渲染后的 `remotion_frames/*.png`
 - `content/visual_qa_report.json`
@@ -202,7 +212,12 @@
 - 检查中文错字、缺字、乱码、`???`、PowerShell 编码导致的 mojibake、字体缺字和过期封面
 - 检查文本重叠、裁切、字号过小、公式不可读、标注遮挡、右侧白条、底部白边、坏 crop 和空白画面
 - 对封面逐字核对最终标题/钩子；精确中文、公式、代码、标签、数字和 UI 状态都以 imagegen 直出为准，错了就重生
-- 有 blocking bug 时直接修 Remotion React/CSS、重生 imagegen 图片或替换坏图，并重渲染确认
+- 对正文逐 scene 核对：`segments.json` / `remotion/input-props.json` 必须保留 `visual_ownership_mode`、主体视觉来源、sidecar/imagegen/真实截图 provenance 和 motion contract
+- 用视觉判断是否出现视觉主权冲突：imagegen 底图只提供背景、真正的变量/力线/机制变化由 Remotion 变量层承担，或同一语义被多个视觉来源重复表达
+- 对动画逐 scene 核对：frame samples 必须覆盖该场景选择的语义采样证据，例如 state triplet、setup/reveal/result、wide/detail/proof、camera path samples、sidecar frame manifest 或 data-frame manifest；连续采样帧没有语义变化、只有镜头推拉或字幕变化时打回
+- 核对 motion strategy 是否真的来自本期内容：实际帧必须看得到变量、证据、模型、路径或边界变化
+- 有 blocking bug 时直接修编排代码、重生 imagegen 图片、替换坏图、重做 sidecar 或删除重复语义层，并重渲染确认
+- 若发现视觉主权冲突，先写明失败证据并路由回 `visual-architect`；只在不改变视觉 owner 的情况下做轻量修复、重渲染和复查
 - 把修过什么、还剩什么 blocker、是否可交给 production-engineer 写进 `content/visual_qa_report.json`
 
 不要做：
@@ -228,7 +243,7 @@
 
 - master 音频已经完整听完，并且全程是标准自然中文
 - 全程没有乱码、火星语、外语、无意义音节、明显断裂或语速明显过慢
-- 语速参考上期 CUDA 成片：目标约 `260` 中文字/分钟，可接受区间 `240-285` 中文字/分钟；时长和预期不一致本身不是发布 blocker
+- 语速由本期内容、声线和 A/B 听感决定；时长和预期不一致本身不是发布 blocker
 - 画面截图非空、无明显裁切错误、无右侧白条或底部白边
 - `segments.json`、音频、视频、封面路径可追溯
 
@@ -252,8 +267,9 @@
 - 观众是否获得一个可迁移模型
 - 文案是否自然、没有明显 AI 人机味
 - 视觉是否真的解释了关系、变量、机制或证据
+- 动画是否随口播推进，且不是 pan/zoom/push-only
 - 标注、公式、数字、箭头和部件名是否可追溯
-- 极简是否帮助理解，而不是把信息做薄
+- 视觉克制是否帮助理解，而不是把信息做薄
 
 ## Optional Publish Role
 
@@ -265,6 +281,8 @@
 - 按 `publish/bilibili_publish_job.json` 填写表单
 - 上传视频和 `publish/cover.png`
 - 截图确认封面已经回填
+- 检查并修正 B 站 UI 状态：同名 task card 去重、删重后重新验证分区/标签/标题/封面、标签逐个落成 chip、最后确认只有一个上传完成任务
+- 投稿成功后记录 `稿件投递成功` / 进度页 URL / `bvid` / 截图到 `publish/bilibili_submission_result.json`
 
 不负责内容、视觉、配音或验收。
 
@@ -274,8 +292,8 @@
 2. `content-strategist` 产出内容合同与证据图谱。
 3. `script-writer` 产出 `content/script_draft.json`。
 4. `narration-polisher` 产出 `content/narration_polish.json`。
-5. `coordinator` 合并最终口播，编译 `content/style_contract.json` 与 `content/shot_intents.json`。
-6. `visual-architect` 在 `visual_asset_plan` 内写 benchmark/key visual，并生成 Remotion scene / motion CSS / 视觉资产。
+5. `coordinator` 合并最终口播并整理 handoff，不替视觉 owner 写视觉语言。
+6. `visual-architect` 写 `content/style_contract.json`、`content/shot_intents.json` 和 `visual_asset_plan`，并生成 final composition code / sidecar renders / 视觉资产。
 7. `visual-qa-fixer` 看实际 `remotion_frames/*.png`，修 Remotion 代码/资产并重渲染到无 blocking visual bug。
 8. `production-engineer` 生成 master audio、渲染、装配和导出。
 9. 本地 QA 通过、标题候选稳定后，`visual-architect` 生成 `publish/cover.png`，`visual-qa-fixer` 看图修正封面文字、裁切和错图。

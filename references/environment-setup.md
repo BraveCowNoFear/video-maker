@@ -1,6 +1,6 @@
 # Environment Setup
 
-Use this reference when `video-maker` is installed on a new Windows machine or when an agent needs to understand how it cooperates with `desktop-control-for-windows`.
+Use this reference when `video-maker` is installed on a new Windows machine or when an agent needs to understand how it cooperates with browser and desktop upload automation.
 
 ## Skill dependency model
 
@@ -16,15 +16,14 @@ Split of responsibility:
   - render MP4 through Remotion
   - generate `publish/cover_prompt.md`
   - require `publish/cover.png` before generating `publish/bilibili_publish_job.json`
+- `browser-harness`
+  - primary path for the logged-in Microsoft Edge stable Bilibili session
+  - inspect upload page state, metadata fields, task cards, result URLs, and BV ids through CDP when possible
 - `desktop-control-for-windows`
-  - operate visible Windows UI
-  - use the logged-in Microsoft Edge stable session for Bilibili
+  - fallback worker for visible UI actions that CDP cannot safely complete, such as native file chooser, drag/drop, captcha, system popup, or CDP blocker
   - do not switch to Edge Dev for the Bilibili upload flow unless the user explicitly says the login state moved there
-  - upload the rendered video to Bilibili
-  - upload the cover image referenced by `cover_path`
-  - fill title, description, tags, and other publish fields
 
-When the user asks for end-to-end Bilibili publishing, both skills should be active in the same turn.
+When the user asks for end-to-end Bilibili publishing, use `browser-harness` first and add `desktop-control-for-windows` only for the fallback cases above.
 
 ## Install locations
 
@@ -35,6 +34,7 @@ Recommended shared skills root on this machine family:
 Recommended installed directories on the current machine:
 
 - `C:\Users\Clr\.codex\skills\video-maker`
+- `C:\Users\Clr\Documents\Playground\browser-harness`
 - `C:\Users\Clr\.agents\skills\desktop-control-for-windows`
 
 If the repo is maintained elsewhere, use a junction or symlink instead of copying.
@@ -135,10 +135,13 @@ If validating a specific generated project:
 
 The checker now reports:
 
+- whether `browser-harness` is installed for the primary CDP upload path
 - whether `desktop-control-for-windows` is installed
+- whether `imagegen`, `remotion-best-practices`, and `web-design-engineer` are available
 - whether Edge exists
 - whether `ffmpeg` is available
 - whether Node.js / npm are available for Remotion rendering
+- whether `BBDown` is available for Bilibili subtitle research
 - whether local Qwen defaults exist
 - whether `meaning_contract.json`, `outline_plan.json`, `depth_contract.json`, `detail_weave.json`, `narration_polish.json`, `style_contract.json`, `shot_intents.json`, and `segments.json` are present
 - whether the project is configured for `master-track-preferred`
@@ -157,15 +160,15 @@ For a real smoke test after the environment is ready, run the generated project'
 ## Publish workflow on a new machine
 
 1. Install `video-maker`.
-2. Install `desktop-control-for-windows`.
+2. Install or verify browser automation; install `desktop-control-for-windows` only when visible UI fallback is needed.
 3. Prepare local Qwen runtime or accept Edge preview fallback.
 4. Bootstrap a project.
 5. Fill `meaning_contract.json`, `outline_plan.json`, `depth_contract.json`, `detail_weave.json`, `narration_polish.json`, compile `style_contract.json + shot_intents.json`, and then compile `segments.json`.
 6. Run `render_all.ps1`.
 7. After local QA and title lock, use `imagegen` to create `publish/cover.png` from `publish/cover_prompt.md`.
 8. Run `prepare_publish_job.py`.
-9. Hand off to a `desktop-control-for-windows` UI worker for real Bilibili upload, including the cover asset.
+9. Upload through the logged-in Edge session with `browser-harness` first; hand off to a `desktop-control-for-windows` UI worker only for native file chooser, drag/drop, captcha, system popup, or CDP blockers.
 
 ## Guardrail
 
-If `desktop-control-for-windows` is missing, do not claim full automatic Bilibili publishing is available. Report that local video production works, but visible-UI upload automation is not installed yet.
+If browser automation cannot connect to the logged-in Edge session and `desktop-control-for-windows` is missing, do not claim full automatic Bilibili publishing is available. Report that local video production works, but upload automation still needs a working browser/CDP path or visible-UI fallback.

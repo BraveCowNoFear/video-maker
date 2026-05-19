@@ -15,7 +15,18 @@ from project_defaults import (
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CODEX_SKILLS = Path(r"C:\Users\Clr\.codex\skills")
+DEFAULT_SYSTEM_SKILLS = DEFAULT_CODEX_SKILLS / ".system"
 DEFAULT_SHARED_SKILLS = Path(r"C:\Users\Clr\.agents\skills")
+BROWSER_HARNESS_CANDIDATES = [
+    Path(r"C:\Users\Clr\Documents\Playground\browser-harness"),
+]
+REMOTION_SKILL_CANDIDATES = [
+    Path(r"C:\Users\Clr\.agents\skills\remotion-best-practices"),
+]
+WEB_DESIGN_SKILL_CANDIDATES = [
+    Path(r"C:\Users\Clr\.codex\skills\web-design-engineer"),
+    Path(r"C:\Users\Clr\.agents\skills\web-design-engineer"),
+]
 EDGE_CANDIDATES = [
     Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
     Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
@@ -29,6 +40,7 @@ FFMPEG_CANDIDATES = [
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project-root")
+    parser.add_argument("--json", action="store_true", help="Compatibility flag; output is always JSON.")
     return parser.parse_args()
 
 
@@ -40,13 +52,20 @@ def command_exists(name: str) -> bool:
     return shutil.which(name) is not None
 
 
-def resolve_skill_dir(name: str, preferred: Path | None = None) -> Path:
+def resolve_skill_dir(
+    name: str,
+    preferred: Path | None = None,
+    extra_candidates: list[Path] | None = None,
+) -> Path:
     candidates: list[Path] = []
     if preferred is not None:
         candidates.append(preferred)
+    if extra_candidates:
+        candidates.extend(extra_candidates)
     candidates.extend(
         [
             DEFAULT_CODEX_SKILLS / name,
+            DEFAULT_SYSTEM_SKILLS / name,
             DEFAULT_SHARED_SKILLS / name,
         ]
     )
@@ -119,6 +138,8 @@ def resolve_project_status(project_root: Path) -> dict:
     acceptance_report = project_root / "content" / "acceptance_report.json"
     master_wav = project_root / "audio" / "master.wav"
     master_mp3 = project_root / "audio" / "master.mp3"
+    qwen_status = project_root / "voice_jobs" / "qwen_master_status.json"
+    qwen_feasibility = project_root / "voice_jobs" / "qwen_feasibility.json"
     remotion_dir = project_root / "remotion"
     remotion_entry = remotion_dir / "src" / "index.ts"
     remotion_video = remotion_dir / "src" / "Video.tsx"
@@ -164,6 +185,8 @@ def resolve_project_status(project_root: Path) -> dict:
                 {"path": str(master_wav), "exists": master_wav.exists()},
                 {"path": str(master_mp3), "exists": master_mp3.exists()},
             ],
+            "qwen_master_status": {"path": str(qwen_status), "exists": qwen_status.exists()},
+            "qwen_feasibility": {"path": str(qwen_feasibility), "exists": qwen_feasibility.exists()},
         },
     }
 
@@ -189,7 +212,23 @@ def resolve_project_status(project_root: Path) -> dict:
 def main() -> None:
     args = parse_args()
 
+    browser_harness_dir = resolve_skill_dir(
+        "browser-harness",
+        preferred=BROWSER_HARNESS_CANDIDATES[0],
+        extra_candidates=BROWSER_HARNESS_CANDIDATES,
+    )
     desktop_control_dir = resolve_skill_dir("desktop-control-for-windows")
+    imagegen_dir = resolve_skill_dir("imagegen", preferred=DEFAULT_SYSTEM_SKILLS / "imagegen")
+    remotion_skill_dir = resolve_skill_dir(
+        "remotion-best-practices",
+        preferred=REMOTION_SKILL_CANDIDATES[0],
+        extra_candidates=REMOTION_SKILL_CANDIDATES,
+    )
+    web_design_dir = resolve_skill_dir(
+        "web-design-engineer",
+        preferred=WEB_DESIGN_SKILL_CANDIDATES[0],
+        extra_candidates=WEB_DESIGN_SKILL_CANDIDATES,
+    )
     video_maker_dir = resolve_skill_dir("video-maker", preferred=SKILL_ROOT)
     ffmpeg_path = resolve_ffmpeg()
     edge_path = resolve_edge()
@@ -199,13 +238,18 @@ def main() -> None:
     report = {
         "skills": {
             "video_maker": path_status(video_maker_dir),
+            "browser_harness": path_status(browser_harness_dir),
             "desktop_control_for_windows": path_status(desktop_control_dir),
+            "imagegen": path_status(imagegen_dir),
+            "remotion_best_practices": path_status(remotion_skill_dir),
+            "web_design_engineer": path_status(web_design_dir),
         },
         "binaries": {
             "edge": {"path": edge_path, "exists": bool(edge_path)},
             "ffmpeg": {"path": ffmpeg_path, "exists": bool(ffmpeg_path)},
             "node": {"path": node_path, "exists": bool(node_path)},
             "npm": {"path": npm_path, "exists": bool(npm_path)},
+            "BBDown": {"exists": command_exists("BBDown")},
             "gh": {"exists": command_exists("gh"), "login": gh_login()},
         },
         "local_qwen_defaults": {
@@ -217,6 +261,8 @@ def main() -> None:
         "assessment": {
             "local_render_ready": False,
             "local_qwen_ready": False,
+            "bilibili_browser_upload_ready": False,
+            "bilibili_visible_ui_fallback_ready": False,
             "bilibili_upload_automation_ready": False,
             "content_contract_ready": False,
             "master_track_ready": False,
@@ -232,10 +278,14 @@ def main() -> None:
         and report["local_qwen_defaults"]["model_dir"]["exists"]
     )
     local_render_ready = bool(ffmpeg_path and node_path and npm_path)
-    upload_ready = bool(edge_path) and desktop_control_dir.exists()
+    browser_upload_ready = bool(edge_path) and browser_harness_dir.exists()
+    visible_ui_fallback_ready = bool(edge_path) and desktop_control_dir.exists()
+    upload_ready = browser_upload_ready or visible_ui_fallback_ready
 
     report["assessment"]["local_render_ready"] = local_render_ready
     report["assessment"]["local_qwen_ready"] = local_qwen_ready
+    report["assessment"]["bilibili_browser_upload_ready"] = browser_upload_ready
+    report["assessment"]["bilibili_visible_ui_fallback_ready"] = visible_ui_fallback_ready
     report["assessment"]["bilibili_upload_automation_ready"] = upload_ready
 
     if report["project"]:
@@ -254,11 +304,33 @@ def main() -> None:
         artifacts["segments"]["nonempty"] = segments_ready
         artifacts["shot_intents"]["beats_nonempty"] = shot_intents_ready
         report["assessment"]["content_contract_ready"] = all_required_files_exist and segments_ready and shot_intents_ready
-        report["assessment"]["master_track_ready"] = any(item["exists"] for item in master_candidates)
+        qwen_status_payload = read_json_or_none(project_root / "voice_jobs" / "qwen_master_status.json")
+        qwen_status_ready = (
+            isinstance(qwen_status_payload, dict)
+            and qwen_status_payload.get("status") == "passed"
+            and qwen_status_payload.get("mode") == "master-track"
+        )
+        report["assessment"]["master_track_ready"] = any(item["exists"] for item in master_candidates) and qwen_status_ready
 
+    if not browser_harness_dir.exists():
+        report["recommended_next_steps"].append(
+            "Install or expose browser-harness if you want CDP-first Bilibili upload automation."
+        )
     if not desktop_control_dir.exists():
         report["recommended_next_steps"].append(
-            "Install desktop-control-for-windows if you want automatic Bilibili upload."
+            "Install desktop-control-for-windows if you want visible-UI fallback for native file chooser, drag/drop, captcha, or system popups."
+        )
+    if not imagegen_dir.exists():
+        report["recommended_next_steps"].append(
+            "Install or expose the imagegen skill before production bitmap assets and Bilibili cover generation."
+        )
+    if not remotion_skill_dir.exists():
+        report["recommended_next_steps"].append(
+            "Install or expose remotion-best-practices for composition, timeline, and render guidance."
+        )
+    if not web_design_dir.exists():
+        report["recommended_next_steps"].append(
+            "Install or expose web-design-engineer for visual taste support when designing Remotion scenes."
         )
     if not edge_path:
         report["recommended_next_steps"].append(

@@ -1,193 +1,116 @@
 ---
 name: video-maker
-description: End-to-end B 站视频制作主 skill。用于起项目、内容研究、成稿润色、生成画面、优先走本地 Qwen3-TTS 整段配音、导出成片，并在本地 QA 后用 imagegen 生成封面、把发布信息整理给 B 站上传流程。
+description: End-to-end B 站视频制作主 skill。用于起项目、内容研究、成稿润色、imagegen 视觉/动画资产、Remotion 编排、本地 Qwen3-TTS 配音、本地 QA、封面与发布交付。
 ---
 
 # Video Maker
 
-如果任务包含真实 B 站上传、Edge 页面操作、桌面点击或拖拽，同时使用 `desktop-control-for-windows`。
-如果任务包含视频封面、视觉资产、结构图、机制图或动画素材，同时使用 `imagegen`，并默认由 `visual-architect` 负责生成、`visual-qa-fixer` 负责看渲染结果后修正。
-如果任务包含视频 composition、动画、字幕、音频挂载、时间轴或最终渲染，同时使用 `remotion-best-practices`；`video-maker` 只负责内容、资产、QA 与发布链路。
-如果任务包含封面、关键视觉、结构图、机制图或动画位图素材，继续使用 `imagegen`；Remotion 只负责编排这些位图，不削弱生图能力。
+主 agent 永远是 `coordinator`：只做统筹、命令、任务包、合并和 go/no-go；内容、视觉、配音、装配、验收都交给 subagent。全局 `AGENTS.md` 已授权本 skill 实际使用 subagents；当前环境同时活跃 subagents 上限为 6。发布阶段如需 `publish-ui-worker`，先关闭或等待一个已完成核心 subagent。
 
-## Use This Skill For
+真实 B 站上传、稿件删除、稿件编辑或网页发布，优先用 `browser-harness` 连接已登录 Edge；只有 CDP 不能处理文件选择器、拖拽、验证码、系统弹窗或登录态时，才 fallback 到 `desktop-control-for-windows` 单一 UI worker。
 
-- 从零创建 B 站讲解视频工程
-- 把旧工程升级到 content-first、master-track TTS、本地 QA、发布交付链路
-- 生成脚本、画面、配音、导出视频、封面与发布元数据
-- 准备交给 UI worker 的 B 站上传任务
-
-## Main Flow
-
-新项目：
+## Commands
 
 ```powershell
 $skillRoot = "C:\Users\Clr\.codex\skills\video-maker"
-& "C:\Users\Clr\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" `
-  "$skillRoot\scripts\bootstrap_project.py" `
+$python = "C:\Users\Clr\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
+
+# 新项目
+& $python "$skillRoot\scripts\bootstrap_project.py" `
   --root "C:\Users\Clr\Desktop\Video Maker\bilibili projects\my-video-maker-project" `
   --topic "desktop-control-for-windows" `
   --slug "desktop-control-for-windows-bilibili"
-```
 
-旧项目升级：
-
-```powershell
-$skillRoot = "C:\Users\Clr\.codex\skills\video-maker"
-& "C:\Users\Clr\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" `
-  "$skillRoot\scripts\upgrade_project.py" `
+# 旧项目升级
+& $python "$skillRoot\scripts\upgrade_project.py" `
   --root "C:\Users\Clr\Desktop\Video Maker\bilibili projects\my-video-maker-project"
-```
 
-环境检查：
+# 环境检查
+& $python "$skillRoot\scripts\doctor.py"
+& $python "$skillRoot\scripts\delegation_doctor.py"
 
-```powershell
-$skillRoot = "C:\Users\Clr\.codex\skills\video-maker"
-& "C:\Users\Clr\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" `
-  "$skillRoot\scripts\doctor.py"
-```
-
-整条本地链路：
-
-```powershell
+# 本地链路。注意：这会在 master 生成前要求 Qwen A/B 已 passed。
 & "C:\Users\Clr\Desktop\Video Maker\bilibili projects\my-video-maker-project\scripts\render_all.ps1" `
   -Root "C:\Users\Clr\Desktop\Video Maker\bilibili projects\my-video-maker-project"
 ```
 
-## Architecture
+## Context Loading
 
-主 agent 是 `coordinator`，只做统筹、简单命令、任务包、合并、冲突仲裁和 go/no-go 决策；不要亲自写长文案、Remotion scene、视觉资产、封面、音频策略或验收报告。
+默认只读本文件、`references/artifact-contract.md` 和 `references/agent-orchestration.md` 中当前角色相关段落。不要一次性加载全部 reference。
 
-核心 subagent 共 7 个：
+按需读取：
 
-1. `content-strategist`: 问题链、观众基线、开头承诺、证据图谱、故事脊柱和细节预算。
-2. `script-writer`: 在内容合同锁定后写第一版完整口播稿。
-3. `narration-polisher`: 在成稿之后专门去掉 AI 人机味、翻译腔和书面腔，让普通 B 站用户第一次听就懂；不新增事实，不改主张。
-4. `visual-architect`: 生成 Remotion scene 设计、React/CSS motion 方案，按需用 `imagegen` 生成底图、结构图、机制图、动画素材和封面。
-5. `visual-qa-fixer`: 专门看实际 Remotion frame samples 和封面图，发现错字、缺字、乱码、重叠、白边、坏裁切或过期封面时，直接重生 imagegen 图片或修 Remotion 代码，并重渲染到通过。
-6. `production-engineer`: 负责 Qwen master-track、Remotion props、时间轴、音频挂载、渲染和导出。
-7. `acceptance-reviewer`: 看实际截图、Remotion 代码、内容合同、证据链，并完整听完 master 音频，失败时打回对应 owner。
+- 内容：`references/science-explainer-principles.md`、`references/bilibili-tech-explainer-workflow.md`
+- 视觉/动画：`references/explainer-visual-asset-rules.md`、`references/imagegen-2-visual-playbook.md`、`references/animation-technology-spike-2026-05-05.md`、`references/audio-visual-sync-contract.md`
+- 声音：`references/narration-polisher.md`、`references/narration-persona-and-gpt-tone.md`、`references/chinese-voice-rules.md`、`references/voice-naturalness-ab-qa.md`
+- 验收：`references/video-acceptance-rubric.md`
 
-可选 subagent：真实上传 B 站时再启用 `publish-ui-worker`，只负责已登录 Edge 里的上传 UI，不参与内容生产。
+## Workflow
 
-如果当前运行环境不能委派 subagent，`coordinator` 只生成任务包并暂停或请求授权，不要把自己伪装成所有角色继续生产成品。
+1. `content-strategist` 锁定问题、观众、开头、意义、结构、深度、细节和证据合同。
+2. `script-writer` 只根据已锁合同写 `content/script_draft.json`。
+3. `narration-polisher` 去掉 AI 味、翻译腔和书面腔，不新增事实。
+4. `coordinator` 整理任务包和 handoff，最后只把已批准的内容/视觉/音频合同合并成 `segments`；不亲自写长文案、视觉语言或镜头实现。
+5. `visual-architect` 根据本期内容生成 `style_contract`、`shot_intents`、视觉语言、imagegen/sidecar 资产计划、最终编排代码和封面。
+6. `visual-qa-fixer` 看实际像素，修轻量视觉 bug；若需要更换视觉 owner 或技术路线，打回 `visual-architect` 重做。
+7. `production-engineer` 负责 Qwen A/B、feasibility、master track、Remotion props、时间轴、音频挂载、渲染和导出。
+8. `acceptance-reviewer` 独立看截图、代码、内容合同和完整音频；失败按 owner 打回。
 
-详细角色提示词见 `references/agent-orchestration.md`，不要把整套角色说明重复塞进主上下文。
+完整 artifact 契约以 `references/artifact-contract.md` 为准；主文件不再重复长清单。
 
-## Required Artifacts
+## Hard Gates
 
-内容入口不是 `segments.json`，而是问题驱动的内容合同：
+- 内容入口是问题驱动合同，不是 `segments.json`。先锁 `root_question`、`false_easy_answer`、`why_it_is_hard`、`answer_shape`、`primary_evidence_carrier`。
+- 每个核心 claim 必须进入 `evidence_map`，至少有 `support_type`、`confidence_level`、`proof_anchor`、`source_refs`、`overclaim_boundary`。
+- Remotion 是最终装配和渲染路径，但不提供固定视觉模板。新项目不生成默认 `remotion/src/Video.tsx` 或 `styles.css`；`visual-architect` 必须根据当期内容生成最终编排代码。
+- 不允许固定品牌、固定配色、固定封面 prompt、固定参考对象、固定页面骨架或固定声线成为默认值。所有创意选择必须来自本期内容合同、受众、证据、视觉目标和 A/B 结果。
+- 每个 scene 先声明 `visual_ownership_mode`：`imagegen_owned_scene`、`code_or_sidecar_owned_scene` 或 `layered_hybrid_scene`。同一个公式、箭头、标签、变量、流程或机制只能有一个视觉 owner。
+- 正文解释场景必须有可追溯主体视觉来源：`assets/imagegen/*`、sidecar render、真实截图/视频帧或其他可复现视觉资产。封面-only imagegen 不合格。
+- `contradiction`、`mechanism_model`、`proof_anchor` 不得是 static-card-only。pan/zoom/push/fade/parallax 不算语义动画。
+- 每个非平凡 shot 必须说明它要让观众看见的认知变化、视觉 owner、可追溯视觉来源和可复现输出形态；具体字段不应反过来规定画法。
+- 如果 shot 依赖动画、推导、变量变化、镜头路径或证据揭示，必须留下可验收的 sync / sample evidence。三态 `state_before/state_mid/state_after` 只是连续变量动画的一种采样格式，不是所有镜头的固定模板。
+- `visual_technology_choice` 必须写清 `why_this_tool`、`what_imagegen_owns`、`what_motion_engine_owns` 和可复现输出形态。只有使用 AI 视频时才需要 `ai_video_policy.not_evidence=true` 和 `ai_video_policy.not_primary_variable=true`。
+- `spoken_triggers` 必须指向真实 motion event，并进入 `remotion/input-props.json` 的 `spokenTriggers`。props 丢失 motion contract 是 blocker。
+- 发布前 `content/visual_qa_report.json` 必须明确 `body_visual_sources_present=true`、`semantic_motion_present=true`、`push_only_animation_present=false`、`remotion_props_contract_checked=true`、`audio_visual_sync_verified=true`。
 
-- `content/problem_contract.json`
-- `content/audience_contract.json`
-- `content/opening_contract.json`
-- `content/meaning_contract.json`
-- `content/outline_plan.json`
-- `content/depth_contract.json`
-- `content/detail_weave.json`
-- `content/evidence_map.json`
-- `content/script_draft.json`
-- `content/narration_polish.json`
-- `content/style_contract.json`
-- `content/shot_intents.json`
-- `content/visual_asset_plan.json`
-- `content/segments.json`
-- `remotion/input-props.json`
-- `content/screenshot_plan.json`
-- `content/visual_qa_report.json`
-- `content/acceptance_report.json`
-- `publish_notes.md`
-- `publish/cover_prompt.md`
+## Visual Technology Hints
 
-`segments.json` 是编译后的渲染产物，不是最早的思考入口。
+把这些当成可选路线，不当成默认答案；`visual-architect` 按本期问题、证据、观众误解和 QA 成本选择。
 
-## Content Rules
-
-先读：
-
-- `references/science-explainer-principles.md`
-- `references/bilibili-tech-explainer-workflow.md`
-- `references/bilibili-science-benchmark.md`
-- `references/agent-orchestration.md`
-
-默认先用问题驱动提示词锁定：
-
-- `root_question`
-- `false_easy_answer`
-- `why_it_is_hard`
-- `what_would_change_the_viewer_judgment`
-- `answer_shape`
-- `primary_evidence_carrier`
-- `supporting_evidence_carrier`
-
-每个核心 claim 必须进入 `evidence_map`，至少声明 `support_type`、`confidence_level`、`proof_anchor`、`source_refs`、`overclaim_boundary`。顺口但证据不老实，不通过。
-
-`script-writer` 写出的 `script_draft.json` 只能使用已锁定合同和来源；`narration-polisher` 只改表达自然度、可听性和普通用户理解成本，发现逻辑站不住时标记 `needs_content_revisit`。
-
-内容深度默认按“判断改变顺序”组织：`false_easy_answer -> contradiction -> mechanism_model -> proof_anchor -> boundary -> transfer_rule`。不要只排知识点；每期必须明确观众看完以后能多做出的一个判断。
-
-## Visual Rules
-
-视觉阶段先读：
-
-- `remotion-best-practices` skill
-- `web-design-engineer` skill
-- `references/imagegen-2-visual-playbook.md`
-- `references/explainer-visual-asset-rules.md`
-- `references/quiet-glass-lab-v3.md`
-
-默认视觉方向是：content-first、黑绿、极简、可读、克制的 iOS-inspired frosted science deck。`Quiet Glass Lab` 只是品牌约束，不是固定页面模板；Remotion 是唯一生产级视频 composition / animation / subtitle / audio / timeline / render 路径。
-
-每个 `shot_intent` 必须声明：
-
-- `story_turn`: `false_easy_answer` / `contradiction` / `mechanism_model` / `proof_anchor` / `boundary` / `transfer_rule`
-- `visual_job`: `orient` / `compare` / `explain` / `prove` / `hedge`
-- `primary_representation`: `imagegen` / `remotion` / `react-css` / `latex` / `animation` / `real-screenshot` / `hybrid`
-- `evidence_carrier`
-- `viewer_should_notice`
-
-每期默认在 `content/visual_asset_plan.json` 里写清 `visual_benchmark` 和 `key_visual`：前者说明借鉴哪类科普视觉模式、借它的认知动作而不是画风；后者锁定封面、片头、章节转场和结尾复用的主视觉记忆点。不要为它们单独新增文件。
-
-`imagegen` / GPT Image 2 的主力用途是高质量成图：封面、概念视觉、材质/空间感、剖面/爆炸图、机制图、章节关键视觉、对比隐喻、motion texture，以及短中文、公式、代码、标签、数字、来源和 UI 状态。不要只生成气氛图；每张位图都必须有 `visual_job` 和文字/符号核对目标。
-
-公式、尺寸、箭头、部件名、关键数字、来源和可读标签默认直接由 `imagegen` 生成；`visual-qa-fixer` 逐项视觉核对，不准确就重新生成。Remotion React/CSS 只作为编排、动效、字幕、时间轴、源文本或验收基准，不作为默认文字修补层。
-
-封面和 16:9 主视觉默认用 16:9 构图，中文大字也由 imagegen 直接生成；如果走显式 CLI/API fallback，草稿用低质量快速探索，最终封面/密集信息图用高质量。不要默认要求 `gpt-image-2` 透明背景；需要透明资产时按 `imagegen` skill 的 chroma-key + 本地抠图流程，复杂透明再另行确认 fallback。
-
-`visual-architect` 生成后，必须让 `visual-qa-fixer` 读取实际 `remotion_frames/*.png` 和 `publish/cover.png`。它看的是渲染像素，不是只读源码；中文、公式、代码、标签、数字、来源或 UI 状态不对，默认重新调用 `imagegen`，直到 `content/visual_qa_report.json` 没有 blocking finding。
-
-禁止连续用“旁白 + 氛围图/壁纸”撑场。极简不是少做，而是只留下能增加理解的东西。
+- Manim：公式、向量、受力、几何、状态空间、连续变量推导。
+- Motion Canvas：时间轴精确的 2D 矢量图、白板推演、流程/状态转移。
+- Blender：3D 生物力学、骨骼/关节、机械结构、材料/流体/刚体示意、相机路径。
+- Three.js/WebGL：轻量 3D 空间关系、可编程相机、深度/遮挡/对象状态变化，输出帧序列或视频资产。
+- Matplotlib / PyVista / scientific Python：真实数据曲线、轨迹、矢量场、网格、点云和仿真结果逐帧。
+- Rive / Lottie：小型状态机、图标级机制循环和交互式概念循环。
+- AI 视频或 imagegen keyframes：概念过场、质感、关键视觉和非证据性动态图；不得替代精确变量、真实证据或 proof anchor。
 
 ## Voice Strategy
 
-- 中文项目且本地 `voice_settings.local_qwen` 可用：优先 `local-qwen`
-- 本地 Qwen 不可用：退回 `edge-preview`
-- 默认生成一条 `audio/master.*`
-- 发布前必须完整听完 master 音频；任何位置出现乱码、火星语、非中文热场、外语、无意义音节、明显断裂或语速明显过慢，直接判失败并重生
-- `voice_profile.full_audio_review_status` 必须单独写成 `passed` 才能代表完整 master 已听完；只抽听开头或中段不能替代完整听审
-- 本地 Qwen master-track 生成必须带硬超时和 `voice_jobs/qwen_master_status.json` 状态 manifest；超时或失败时不要拼接不同 TTS 来源，先重生单一 master 或临时切到 Edge preview 保持全片声线一致
-- 语速量化默认按上期 CUDA 成片校准：目标约 `260` 中文字/分钟，可接受区间 `240-285` 中文字/分钟；这里的“中文字”按最终 `tts_text` 里的 CJK 汉字数统计
-- 默认 `model_dir` 使用 Qwen `12Hz-1.7B-CustomVoice`
+中文终版优先 `local-qwen`，不可用才退回 `preview-edge-tts`，且 Edge 只适合粗剪。发布级默认只保留一条 `audio/master.wav`，但 voice profile、speaker、persona、base instruct、语速目标都必须由本期内容定位和 A/B 试听选择；skill 不再写死声线、人设或参考视频。
 
-语音细则见 `references/chinese-voice-rules.md`。
+发布级流程：
+
+1. `narration-polisher` 产出自然中文、`tts_text`、`spoken_units` 和 `gpt_tone_audit`。
+2. `production-engineer` 先运行 `scripts/generate_qwen_ab_audition.py` 生成代表性短样任务，试听后写 `voice_jobs/qwen_ab_audition.json`，要求 `status=passed` 且有 `selected_variant_id`。
+3. 生成 master 前，`generate_tts_local_qwen.py` 自动写 `voice_jobs/qwen_feasibility.json`；如果估算本机耗时超过 `voice_settings.local_qwen.synthesis_timeout_sec`，先缩稿或显式提高 timeout。
+4. 锁定后直接生成整条视频长度的单一 `audio/master.wav`，不做 scene-level 拼接，也不把短样拼进 master。
+5. 写入 `voice_jobs/qwen_master_status.json`。超时或失败不得拿旧音频继续发布。
+6. 完整听完 master；只有 `voice_profile.full_audio_review_status=passed`、`voice_profile.ai_voice_detectability=not_detectable`、`voice_profile.human_like_delivery=true` 才算通过。
+
+任何位置出现乱码、火星语、外语、无意义音节、明显外国人口音、断裂、人设漂移或明显拖沓，直接回到文案分句 / Qwen instruct / master 重生。
 
 ## Cover And Publish
 
 封面只在本地 QA 通过、标题候选锁定之后生成。
 
-- 默认路径：`publish/cover.png`
-- 默认生成 owner：`visual-architect`
-- 默认修图/验字 owner：`visual-qa-fixer`
-- 默认方式：`imagegen` 直接生成封面主视觉和中文标题；逐字视觉确认，不对就重生
-- 禁止用 `cover.html`、HTML 截图、SVG 占位图、canvas、Remotion 截图或 slide 截图冒充正式封面
+- 输出：`publish/cover.png`
+- owner：`visual-architect`
+- QA owner：`visual-qa-fixer`
+- 方式：`visual-architect` 根据本期内容、标题候选、受众和视觉策略临场写 imagegen prompt；不使用固定封面模板、固定配色或固定构图
+- 封面必须是本期生成并通过视觉 QA 的最终位图，不使用旧草稿或临时预览图冒充正式封面
 
-默认封面提示词保持简洁：
-
-```text
-帮我设计一个视频封面，视频标题是“【标题】”，这是b站视频，你可以发挥你的设计审美，可以不需要原封不动的出现视频标题哦！极简风格，有视觉冲击力，主题色黑和荧光绿#【实际logo色号】
-```
-
-整理发布元数据：
+整理发布任务：
 
 ```powershell
 & "C:\Users\Clr\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" `
@@ -195,24 +118,6 @@ $skillRoot = "C:\Users\Clr\.codex\skills\video-maker"
   --root "C:\Users\Clr\Desktop\Video Maker\bilibili projects\my-video-maker-project"
 ```
 
-上传到 B 站时：
+上传前必须确认 B 站表单已显示自定义封面；否则不能点击最终发布。若只是预期时长和最终时长不一致，但内容、中文听感、视觉 QA、封面和发布元数据都通过，时长本身不阻塞发布。
 
-- 默认让 `desktop-control-for-windows` 的单一 UI worker 读取 `publish/bilibili_publish_job.json`
-- 使用用户当前已登录的 Microsoft Edge 正式版，不要改用 Edge Dev
-- 上传封面后必须截图确认 B 站表单已显示自定义封面；否则不能点击最终发布
-- 如果只是预期时长和最终时长不一致，但内容、中文听感、视觉 QA、封面和发布元数据都通过，时长本身不阻塞发布
-
-## Acceptance
-
-本地 QA 不是只看导出成功。必须检查：
-
-- 内容合同是否回答了根问题
-- 证据链是否覆盖核心 claim
-- 每个画面是否承担认知工作
-- `content/visual_qa_report.json` 是否完成且无 unresolved blocking findings
-- Remotion frame samples 是否真实可读、无重叠、无白边、无廉价 AI 视觉套路
-- 公式、数字、标签和箭头是否可追溯
-- master 音频是否已经完整听完并通过中文听感检查
-- 发布资产、封面和 `publish/bilibili_publish_job.json` 是否齐全
-
-验收细则见 `references/video-acceptance-rubric.md`。
+B 站发布细则继续以 `references/artifact-contract.md` 的 upload backend policy 和 `references/video-acceptance-rubric.md` 为准。

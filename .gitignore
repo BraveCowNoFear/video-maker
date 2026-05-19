@@ -11,3 +11,8 @@ audio/
 clips/
 slide_png/
 publish/
+
+# Sidecar spike runs should keep compact reports/contact sheets/videos only.
+references/spike-artifacts/sidecar-real-render-*/manim/media/texts/
+references/spike-artifacts/sidecar-real-render-*/manim/media/videos/*/*/partial_movie_files/
+references/spike-artifacts/sidecar-real-render-*/blender/frames/

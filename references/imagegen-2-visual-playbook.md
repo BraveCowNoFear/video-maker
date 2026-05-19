@@ -1,12 +1,13 @@
 # Imagegen 2 Visual Playbook
 
-这份手册把 `imagegen` / GPT Image 2 的强项转成 `video-maker` 的可执行规则：让画面更漂亮、更有空间感、更像真实的科普视频，并让模型直接承担画面文字、公式、标签和 UI 状态；准确性由视觉核对和重生保证。
+这份手册把 `imagegen` / GPT Image 2 的强项转成 `video-maker` 的可执行规则：让画面更漂亮、更有空间感、更像真实的科普视频。imagegen 可以直接承担画面文字、公式、标签和 UI 状态，也可以只作为 Manim/Blender/Three.js/Motion Canvas/scientific Python 等 sidecar 的 asset source；准确性由视觉核对和重生保证。
 
 ## Source Notes
 
 - OpenAI model page: `gpt-image-2` 是高质量图像生成与编辑模型，支持文本和图像输入、图像输出，并支持灵活尺寸与高保真图像输入。
 - OpenAI image generation guide: GPT Image 可做生成与编辑；Responses API 支持多轮编辑和灵活图像输入；可调 quality / size / format / compression；透明背景取决于模型支持。
-- OpenAI image generation tool guide: `gpt-image-2` 支持灵活尺寸，但当前不支持透明背景；使用工具时主模型会优化提示词；图像生成支持多轮编辑和部分流式预览。
+- OpenAI image generation guide verified 2026-05-03: `gpt-image-2` 当前不支持透明背景；支持常用 1K / 2K / 4K 尺寸和更多合法分辨率，边长不超过 `3840px`、两边为 `16px` 倍数、长短边不超过 `3:1`、总像素 `655,360` 到 `8,294,400`。
+- OpenAI limitations: precise text placement, recurring-character consistency, and structured composition can still fail; `visual-qa-fixer` must inspect pixels and regenerate.
 - B 站 / YouTube 科普视频观察：高质量科普通常不是“漂亮背景 + 旁白”，而是持续把抽象概念变成可见对象、空间关系、对比、过程和证据锚点。
 
 ## What Imagegen Is Best At
@@ -24,7 +25,7 @@ Use imagegen when the beat needs one of these:
 
 ## Text And Symbol Rule
 
-Default to direct imagegen rendering for:
+When imagegen owns the scene, default to direct imagegen rendering for:
 
 - exact Chinese text
 - formulas, code, terminal output, table values, axes, legends, units
@@ -33,18 +34,39 @@ Default to direct imagegen rendering for:
 
 The rule is simple: generate it in the image, inspect it visually, and regenerate if anything is wrong. Do not default to patching failed text with separate rendered layers.
 
+When a sidecar engine owns the scene, do not ask imagegen to generate a complete diagram that already contains the same formulas, arrows, labels, or flow. Use imagegen for clean cutouts, texture, background, object parts, material plates, style keyframes, or motion plates.
+
 Still keep source text, formulas, labels, data, and source refs in content artifacts so the reviewer knows what the image was supposed to say.
 
-## Direct Imagegen Scene Pattern
+## Visual Ownership Pattern
 
 Default production stack:
 
-1. `imagegen_direct_render`: one strong bitmap containing the visual, short Chinese text, formulas, labels, numbers or UI state when needed.
-2. `motion_shell`: Remotion React/CSS only for timing, cropping, transitions, parallax, subtitles, audio mounting or scene composition.
-3. `proof_anchor`: when a claim depends on reality, insert a real screenshot/data/source frame rather than an AI substitute.
-4. `visual_qa`: inspect actual pixels; regenerate imagegen outputs until text, symbols, crop and legibility pass.
+1. `visual_ownership`: decide whether imagegen owns the semantic scene, or only provides asset-source material for Manim/Blender/Three.js/Motion Canvas/scientific Python or another sidecar.
+2. `imagegen_direct_render`: one strong bitmap containing the visual, short Chinese text, formulas, labels, numbers or UI state when imagegen owns the scene.
+3. `imagegen_asset_source`: clean cutouts, textures, backgrounds, material plates, style keyframes, object parts or decorative motion plates when a code/sidecar engine owns the explanation.
+4. `motion_shell`: Remotion only for timing, cropping, transitions, subtitles, audio mounting or scene composition; it does not own semantic elements already present in an imagegen-owned bitmap.
+5. `proof_anchor`: when a claim depends on reality, insert a real screenshot/data/source frame rather than an AI substitute.
+6. `visual_qa`: inspect actual pixels; regenerate imagegen-owned outputs until text, symbols, crop and legibility pass.
 
-This keeps production simple: imagegen makes the final visual; visual QA protects correctness.
+This keeps production simple without forcing one tool: each semantic element has exactly one owner; visual QA protects correctness.
+
+## Semantic Diagram Rule
+
+After the 2026-05 visual audit, semantic diagrams should choose a real visual owner before rendering.
+
+Use imagegen direct render when imagegen owns the scene:
+
+- flowcharts and process maps
+- system maps and feedback loops
+- mechanism diagrams
+- engineering cutaways, exploded views, and annotated schematics
+- comparison scenes with labels, arrows, formulas, numbers, or phase order
+- storyboard keyframes for personified mechanism explanations
+
+Use Remotion as a composition shell. If a diagram is only boxes, arrows, and small labels, it is probably a draft scaffold, not a production visual.
+
+For animated explainers, generate imagegen plates, cutouts, textures, parts, or keyframes when the object is complex, then assemble them in Remotion or render them with a sidecar. For pure variables, axes, curves, particles, loss bars, uncertainty cones, state transitions, trajectories, vector fields, meshes, or measured data, Manim / Motion Canvas / Matplotlib / PyVista / scientific Python or another exact sidecar can generate the motion directly. Do not place a separate variable layer on top of an imagegen bitmap and make that layer carry the actual explanation.
 
 ## Prompt Recipe For Video Assets
 
@@ -56,9 +78,9 @@ Asset type: <scene hero base / mechanism base / cover base / texture plate>
 Primary request: <one sentence describing the concept as a visible object>
 Audience purpose: <what the viewer should understand faster after seeing it>
 Subject: <main object or spatial metaphor>
-Style/medium: polished 3D / cinematic editorial illustration / clean technical cutaway
-Composition: 16:9, one clear focal point, readable text zones
-Palette: black carbon base, sparse acid-lime highlight #D0F810, restrained neutrals
+Style/medium: choose per episode; describe the medium that best serves this concept
+Composition: match the current episode's visual strategy; keep one clear focal point and readable text zones
+Palette/material: choose from the current topic, evidence carrier, and audience emotion; do not reuse a fixed palette by default
 Text to render exactly: "<short Chinese title / labels / formula / code snippet>"
 Constraints: no watermark, no unrelated logos, no fake source evidence, no extra decoration
 QA instruction: all Chinese, formula symbols, labels, numbers and source marks must be visually checked; regenerate if wrong
@@ -70,22 +92,14 @@ For covers:
 Use case: ads-marketing
 Asset type: Bilibili cover base
 Primary request: <topic as a striking visual metaphor>
-Composition: 16:9, bold thumbnail-readable silhouette, large readable Chinese text
-Palette: near-black + acid-lime #D0F810 + restrained secondary contrast
+Composition: bold thumbnail-readable silhouette, large readable Chinese text
+Palette/material: choose for this title and topic; do not reuse a fixed channel palette unless the user explicitly asks
 Constraints: no small text, no fake brand marks, no watermark, no clutter, no UI screenshot cosplay; regenerate until text is exact
 ```
 
-## Visual Narrative Patterns
+## Visual Narrative Pattern
 
-Use imagegen to make content more alive:
-
-- `wrong_model_vs_real_model`: 先给一个直觉上合理但错误的视觉，再揭示缺失变量。
-- `inside_the_black_box`: 外部看不懂时，用剖面/爆炸图/半透明层让机制可见。
-- `scale_jump`: 从人的尺度跳到芯片、网络、星球、毫秒或海量数据尺度。
-- `bottleneck_reveal`: 先展示看似强大的系统，再高亮真正卡住的窄口。
-- `counterfactual_pair`: 同一系统在两种条件下的结果并排，差异直接画进 imagegen 图里。
-- `evidence_cutaway`: 把真实截图/数据锚点嵌进漂亮场景，但不伪造真实来源。
-- `memory_object`: 给核心结论一个可记住的对象，比如“收费站”“传送带”“热管”“分拣中心”。
+Use imagegen to make content more alive, but derive the narrative pattern from the current question. The pattern should name the misconception, hidden variable, evidence carrier, scale shift, comparison, or proof relation this episode actually needs. Do not pick from a fixed list or recycle a previous visual metaphor.
 
 ## Benchmark Without Copying
 
@@ -102,7 +116,7 @@ Borrow the thinking pattern, not the look.
 
 ## Key Visual Contract
 
-每期视频应在 `content/visual_asset_plan.json` 里写 `key_visual`，让封面、片头、章节转场和结尾有同一个记忆锚点。
+每期视频可在 `content/visual_asset_plan.json` 里写 `key_visual`，让封面、片头、章节转场或结尾拥有适合本期内容的记忆锚点。不要为了统一而强行复用同一个物体、配色或构图。
 
 字段建议：
 
@@ -112,7 +126,7 @@ Borrow the thinking pattern, not the look.
 - `cover_text_candidates`: 1-3 个短句，由 imagegen 直接生成，视觉核对不通过就重生。
 - `base_visual_prompt`: imagegen 封面/主视觉基底提示词。
 - `text_and_symbol_plan`: 哪些中文、公式、代码、标签、数字、来源、UI 状态需要 imagegen 直接画对。
-- `reuse_plan`: 片头、章节转场、结尾如何复用这个主视觉，并更换不同文字、符号或证据目标。
+- `reuse_plan`: 如果复用有助于理解，说明片头、章节转场或结尾如何变化使用；如果不适合，就明确不复用。
 - `mobile_readability_check`: 缩略图尺寸下还能不能看清主物体和短句。
 
 ## Frontend Integration Rules

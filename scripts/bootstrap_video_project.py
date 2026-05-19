@@ -25,11 +25,8 @@ from project_defaults import (
     build_style_contract_data,
     build_visual_qa_report_data,
     build_visual_asset_plan_data,
+    normalize_cli_text,
 )
-
-
-STYLE_FOUNDATION_DIR = Path(__file__).resolve().parents[1] / "references" / "quiet-glass-lab"
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -44,16 +41,9 @@ def write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
 
-
-def read_template_asset(name: str, fallback: str) -> str:
-    path = STYLE_FOUNDATION_DIR / name
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return fallback
-
-
 def main() -> None:
     args = parse_args()
+    args.topic = normalize_cli_text(args.topic)
     root = Path(args.root).resolve()
     if root.exists() and any(root.iterdir()) and not args.force:
         raise SystemExit(f"Target directory already exists and is not empty: {root}")

@@ -16,6 +16,10 @@
 - `diagram_annotation_truthfulness`
 - `screenshot_traceability`
 - `voice_consistency`
+- `narration_gpt_tone`
+- `voice_naturalness`
+- `audio_visual_sync`
+- `animation_continuity`
 
 ## 1. coverage_complete
 
@@ -71,18 +75,31 @@
 
 如果问题来自内容合同本身而不是措辞层，应判 `revise` 并路由回上游，不要让 reviewer 自己重写。
 
+## 4A. narration_gpt_tone
+
+Hard gate for every publish candidate:
+
+- `content/narration_polish.json` contains an episode-specific voice/narration contract, `gpt_tone_audit`, `spoken_units`, and `tts_text` for each beat.
+- No default voice identity is allowed; the voice posture must come from the current topic, audience, evidence, and A/B listening result.
+- Optional `dialogue_science_explainer` mode is allowed only when speaker roles are explicit: questioner asks real doubts/misreadings/follow-ups; explainer builds the model, corrects it, and moves the conclusion forward.
+- Template phrases such as "不是...而是...", "你可能以为...其实...", "这背后的关键是...", "本质上来说...", "接下来我们来看看..." must be rewritten unless the line has a specific reason and sounds like a real spoken sentence.
+- Written tone, translationese, fake suspense, empty contrast, over-neat parallelism, and broad motivational wrap-ups are blocking issues.
+- If the narration still sounds like GPT after the first pass, route back to `narration-polisher`; do not ask TTS or editing to hide a writing problem.
+
+Required result: `narration_gpt_tone.status = pass` and `detected_template_count = 0` before production audio.
+
 ## 5. ui_supports_content
 
 必须确认：
 
 - 每页只有一个视觉中心
-- 主内容层比 glass chrome 更稳、更重要
+- 主内容层比装饰层更稳、更重要
 - 页面手机截图仍可读
-- `visual_asset_plan.visual_benchmark` 借的是认知模式，不是复制某个创作者的画风、角色、构图或转场
-- `visual_asset_plan.key_visual` 的主视觉在封面、片头、章节转场或结尾中形成可识别记忆点
+- `visual_asset_plan.visual_benchmark` 如存在，只能是可选灵感来源；不得复制某个创作者的画风、角色、构图、配色或转场
+- `visual_asset_plan.key_visual` 如存在，必须服务本期内容；不强制封面、片头、章节和结尾复用同一物体或构图
 - 每个 imagegen 资产都有明确 `asset_job`、目标文字/公式/标签和视觉核对记录
-- 风格像是被 Apple 设计逻辑启发，而不是在 cosplay Apple
-- glass 没有替内容抢戏
+- 风格由本期内容生成，而不是继承固定品牌包
+- 装饰没有替内容抢戏
 - `style_contract -> shot_intent -> Remotion scene` 链路完整存在
 - 每个 segment 都有明确 `shot_role`，不是只会重复某种页面模板
 
@@ -105,12 +122,43 @@
 
 - 一秒钟内能看出主视觉中心。
 - 页面有明确的 `focal plane / support plane / transient explanation plane`。
-- 去掉一半 blur、glow 和绿色后，页面不会失去解释能力；如果更清楚，就应降效果。
+- 去掉一半装饰效果后，页面不会失去解释能力；如果更清楚，就应降效果。
 - imagegen 资产确实承担 `hero`、`explainer` 或 `proof` 职责，而不是气氛壁纸。
 - proof / schematic / analogy 一眼可分，非精确图已经标注 `示意`、`非按比例` 或 `概念结构`。
 - 每页 annotation clusters 不超过可读预算，标签没有把主图淹没。
+- `contradiction`、`mechanism_model`、`proof_anchor` 场景没有退化成静态卡片；除非是真实 proof screenshot，否则必须有能改变变量、模型、证据、路径或边界判断的语义运动。
 
 失败时路由 `visual-architect`。
+
+## 6C. animation_continuity
+
+必须确认动画和口播同步解释同一个认知动作：
+
+- 每个动画或同步解释 beat 都有可检查的 visual owner、视觉来源、技术路线、认知变化和 sample evidence。
+- frame samples 覆盖该场景真正需要的采样格式：`state_before/state_mid/state_after`、`setup/reveal/result`、`wide/detail/proof`、camera path samples、sidecar render frames 或 data-frame manifest。
+- 动画变量随旁白推进；没有无意义漂浮、转圈、闪烁或只为填空的运动。
+- motion strategy 真的让变量、模型、证据、路径或边界发生可见变化。
+- 拟人或模块角色身份能映射到变量、模块或约束。
+- 连续变量动画里的变量、公式和图形对象一一对应。
+- pan/zoom/push/fade/parallax 不计入语义动画；如果关掉字幕看不出主因果链，判失败。
+
+失败时路由 `visual-architect`；若实现错或帧采样缺失，路由 `visual-qa-fixer` / `production-engineer`。
+
+## 6D. audio_visual_sync
+
+The reviewer must verify that narration text, TTS timing, Remotion props, motion contract, frame samples, and visual QA describe the same beat.
+
+Hard requirements:
+
+- Every nontrivial sync-critical shot has visual ownership, a reviewable visual source, sync/sample evidence, and a named variable/proof target/boundary/visual focus for the viewer to track.
+- `spoken_triggers[].motion_event_id` or equivalent reference points to a real motion event; orphan triggers and orphan motion events fail.
+- `remotion/input-props.json` preserves those fields for every animated segment instead of flattening the scene into title/body/asset only.
+- Frame samples cover the semantic sample protocol chosen for the scene, not necessarily a fixed before/mid/after triplet.
+- `content/visual_qa_report.json` explicitly says `semantic_motion_present: true`, `push_only_animation_present: false`, `voice_timing_manifest_checked: true`, `audio_visual_sync_verified: true`.
+- `pan`, `zoom`, `push`, `fade`, `parallax`, decorative glow, subtitle-only explanation, or static image replacement cannot satisfy semantic motion.
+- If the voice timing changes after TTS regeneration, Remotion props and frame samples must be regenerated before publish.
+
+Failure routes to `visual-architect` when the motion idea is weak, `production-engineer` when props/timeline are wrong, and `visual-qa-fixer` when rendered frames do not match the contract.
 
 ## 6B. visual_qa_fix_pass
 
@@ -123,6 +171,7 @@
 - 如果封面含中文，已经逐字核对最终标题/钩子，没有 imagegen 幻字、缺字或旧版本文案。
 - 修过 Remotion 代码或图片后，已经重渲染相应 frame samples。
 - imagegen 直接生成的精确标签、公式、单位、数字和来源已经逐项视觉核对；不准用错图发布。
+- 如果正文画面呈现为“imagegen 底图 + Remotion 变量层”，且变量层承担真正讲解，判失败并路由回 `visual-architect`。
 - 缩略图尺寸下封面主物体和短句仍然可读。
 - 同一版式没有连续重复到让信息推进不明显。
 
@@ -166,7 +215,7 @@
 - 人设统一
 - 情绪基线统一
 - 语速统一
-- 语速量化接近参考：目标约 `260` 中文字/分钟，可接受区间 `240-285` 中文字/分钟
+- 语速适合本期内容、声线和 A/B 听感；若项目显式配置目标区间，再按配置检查
 - 重音和停顿习惯统一
 - 没有明显外国人口音
 - narration mode 与项目策略一致
@@ -174,6 +223,24 @@
 如果项目要求单一 `master-track`，却仍残留逐 scene 漂移生成或拼接回退，应判不通过。
 
 如果只是预期时长与最终时长不一致，但内容完整、中文听感自然、视觉 QA 和发布资产都通过，不因时长本身阻塞发布。
+
+## 9A. voice_naturalness
+
+Passing audio means "the viewer does not notice AI voice", not merely "the waveform exists".
+
+Before final generation:
+
+- Produce a short A/B audition with at least two variants across Qwen instruct, sentence splitting, pause strategy, speed, emphasis, or voice profile.
+- Store results in `voice_jobs/qwen_ab_audition.json` or `voice_profile.sample_ab_results`.
+- Choose the winner because it sounds like a person explaining, not because it is louder or cleaner.
+
+Before publish:
+
+- Complete full listening review plus spot checks for opening, middle, high-density explanation, and ending.
+- Require `voice_profile.full_audio_review_status = passed`.
+- Require `voice_profile.ai_voice_detectability = not_detectable` or `voice_profile.ai_voice_detectable = false`.
+- Fail on broadcast/newsreader tone, customer-service sweetness, ad-read excitement, mechanical pauses, flat emotion, wrong stress, or foreign-accent artifacts.
+- If AI voice is detectable, route back to narration text, `spoken_units`, pause marks, and Qwen instruct; volume, EQ, compression, or denoise are not acceptable primary fixes.
 
 ## 10. formula_legibility
 
@@ -207,14 +274,18 @@
 - `content_depth` 失败 -> `content-strategist`
 - `meaning_gain` 失败 -> `content-strategist`
 - `narration_naturalness` 失败 -> `narration-polisher`
+- `narration_gpt_tone` fail -> `narration-polisher`
 - `ui_supports_content` 失败 -> `visual-architect`
 - `visual_screenshot_bug_review` 失败 -> `visual-qa-fixer`；若根因是渲染器/装配链路，再给 `production-engineer`
 - `visual_qa_fix_pass` 失败 -> `visual-qa-fixer`
+- `audio_visual_sync` fail -> `visual-architect` / `production-engineer` / `visual-qa-fixer`
 - `remotion_content_authenticity` 失败 -> `visual-architect` + 对应内容 owner
 - `content_authenticity` 失败 -> `content-strategist` / `script-writer` / `narration-polisher`
 - `formula_legibility` 失败 -> `visual-qa-fixer`；若公式选型或证据错，再给 `visual-architect` / `content-strategist`
 - `diagram_annotation_truthfulness` 失败 -> `visual-qa-fixer` + `visual-architect` + `content-strategist`
 - `screenshot_traceability` 失败 -> `production-engineer`
 - `voice_consistency` 失败 -> `production-engineer`
+- `voice_naturalness` fail -> `narration-polisher` + `production-engineer`
+- `animation_continuity` 失败 -> `visual-architect` / `visual-qa-fixer` / `production-engineer`
 
 Reviewer 不自己偷偷补一块然后宣称通过。
