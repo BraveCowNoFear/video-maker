@@ -1,7 +1,4 @@
 interface:
-  display_name: "Video Maker"
-  short_description: "B站视频制作主 skill：内容研究、本地 Qwen 优先配音、Remotion 渲染、Image Gen 封面与 browser-harness 优先发布 handoff"
-  default_prompt: "Use $video-maker to scaffold or upgrade a B站 video project with content orchestration, local Qwen-first TTS, Remotion rendering, Image Gen cover creation, browser-harness first for real upload, and desktop-control-for-windows only as visible-UI fallback."
-
-policy:
-  allow_implicit_invocation: true
+  display_name: "Video Maker v2"
+  short_description: "Lean Bilibili video production workflow"
+  default_prompt: "Use video-maker-v2 to create a Bilibili explainer project with minimal contracts, strict QA, local Qwen TTS, Remotion, imagegen assets, and publish handoff."

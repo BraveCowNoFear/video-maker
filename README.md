@@ -1,52 +1,66 @@
-# Video Maker
+# Video Maker v2
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-`video-maker` is a Codex skill for end-to-end Bilibili explainer-video production on Windows.
+`video-maker` is an open-source Codex skill for producing Bilibili tech and science explainer videos. Version 2 is the lean workflow: fewer source contracts, stricter production gates, local Qwen TTS, Remotion assembly, real visual QA, and a publish handoff.
+
+## What v2 Optimizes For
+
+- Content-first production: the topic, evidence, audience, and cognitive goal drive structure, visuals, voice, pacing, and cover.
+- Minimal contracts: `content_contract.json`, `evidence_map.json`, `script.json`, `visual_plan.json`, `segments.json`, and `qa_report.json`.
+- No fixed house style: no default palette, persona, creator benchmark, cover template, scene skeleton, or duration target.
+- Publish gates: evidence, semantic motion, real rendered pixels, full audio review, custom cover, metadata, and submission result must be checked before release.
 
 ## Repo Map
 
-- `SKILL.md`: entrypoint and operating rules.
-- `scripts/bootstrap_project.py`: full new-project scaffold plus runtime helper generation.
-- `scripts/bootstrap_video_project.py`: low-level content scaffold used by the full bootstrap wrapper.
-- `scripts/upgrade_project.py`: upgrade existing projects and copy runtime helper scripts.
-- `references/artifact-contract.md`: canonical artifact and publish-gate checklist.
-- `references/agent-orchestration.md`: coordinator/subagent ownership.
-- `references/bilibili-tech-explainer-workflow.md`: beat-driven explainer workflow.
-- `references/explainer-visual-asset-rules.md`: visual ownership, imagegen, sidecar, Remotion, and QA rules.
-- `references/imagegen-2-visual-playbook.md`: imagegen production rules for direct-rendered visuals with visual QA and regeneration.
-- `references/narration-polisher.md`: narration polishing responsibilities and output shape.
-- `references/chinese-voice-rules.md`: Chinese voice QA and master-track rules.
-- `references/video-acceptance-rubric.md`: final QA gates.
-- `scripts/doctor.py`: environment checker.
+- `SKILL.md`: the Codex skill entrypoint and workflow.
+- `agents/openai.yaml`: plugin-facing metadata.
+- `references/schema.md`: minimal v2 artifact schemas.
+- `references/acceptance-rubric.md`: final review checklist and failure routing.
+- `scripts/bootstrap_project.py`: creates a new v2 project and copies runtime helpers.
+- `scripts/quick_check.py`: validates project contracts and publish gates.
+- `scripts/render_all.ps1`: runs checks, props preparation, optional TTS, and Remotion render.
+- `scripts/doctor.py`: checks local Qwen, ffmpeg, node, and npm availability.
 
-## Model
+## Quick Start
 
-Default flow:
+```powershell
+git clone https://github.com/BraveCowNoFear/video-maker.git
+cd video-maker
 
-1. `coordinator` creates the project, runs simple commands, assigns subagent task packets, and makes final go / no-go decisions.
-2. `content-strategist` writes problem, audience, opening, meaning, outline, depth, detail, and evidence contracts.
-3. `script-writer` writes `content/script_draft.json`.
-4. `narration-polisher` polishes the finished draft into natural Bilibili narration in `content/narration_polish.json`.
-5. `coordinator` compiles shot intents and render-ready segments from the approved narration.
-6. `visual-architect` designs the episode-specific visual language, imagegen assets, animation plan, Remotion code, and cover base.
-7. `visual-qa-fixer` inspects Remotion frame samples and `publish/cover.png`, then fixes Remotion code/assets/cover text or regenerates imagegen outputs until visual blockers are gone.
-8. `production-engineer` owns Qwen audition, feasibility, master-track audio, Remotion props, timeline, render, and export.
-9. `acceptance-reviewer` checks real screenshots, key Remotion code, content contracts, and full audio.
-10. Publish handoff runs only after video, cover, metadata, visual QA, and acceptance all pass.
+python .\scripts\bootstrap_project.py `
+  --topic "Why transformers scale differently" `
+  --slug "transformer-scaling"
 
-Stable rules:
+python .\scripts\doctor.py
+```
 
-- New projects do not use fixed Remotion scene templates; `visual-architect` writes `remotion/src/Video.tsx` for each episode from the content contract and shot intents.
-- The skill has no default brand style, palette, cover prompt, creator benchmark, page skeleton, persona, speaker, or pace target.
-- Visual and voice choices must be generated from the current topic, audience, evidence, shot intent, and A/B results.
-- Remotion remains the final composition/render path; imagegen, sidecars, scientific Python renders, and real screenshots compete per scene based on explanatory value.
-- Full-audio approval requires `voice_profile.full_audio_review_status = passed`; spot checks are supporting notes only.
-- Bilibili cover generation happens after title lock and local QA, not during early content phases.
+By default, projects are created under:
 
-For real Bilibili publishing, use `browser-harness` first against the logged-in Edge session, then fall back to `desktop-control-for-windows` only for native file chooser, drag/drop, captcha, or system popups.
+```text
+%USERPROFILE%\Desktop\Video Maker\bilibili projects
+```
 
-See [SKILL.md](./SKILL.md) for usage and the companion `remotion-best-practices` skill for Remotion execution.
+Override locations with:
+
+```powershell
+$env:VIDEO_MAKER_PROJECTS_ROOT = "D:\Bilibili Projects"
+$env:VIDEO_MAKER_QWEN_ROOT = "D:\TTS\qwen3-tts-1.7b"
+$env:VIDEO_MAKER_PYTHON = "C:\Path\To\python.exe"
+```
+
+## Production Model
+
+The main agent acts as coordinator. Full production typically uses six roles:
+
+1. `content-strategist`
+2. `script-writer`
+3. `visual-architect`
+4. `visual-qa-fixer`
+5. `production-engineer`
+6. `acceptance-reviewer`
+
+See [SKILL.md](./SKILL.md) for the operating rules.
 
 ## License
 
