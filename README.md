@@ -2,7 +2,7 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-`video-maker` is an open-source Codex skill for producing Bilibili tech and science explainer videos. Version 2 is the lean workflow: fewer source contracts, stricter production gates, local Qwen TTS, Remotion assembly, real visual QA, and a publish handoff.
+`video-maker` is a source-available Codex skill for producing Bilibili tech and science explainer videos. Version 2 is the lean workflow: fewer source contracts, stricter production gates, local Qwen TTS, Remotion assembly, real visual QA, and a publish handoff.
 
 ## What v2 Optimizes For
 
@@ -64,4 +64,4 @@ See [SKILL.md](./SKILL.md) for the operating rules.
 
 ## License
 
-MIT
+[MIT + NO CLAUDE (MITNC-1.0)](./LICENSE)

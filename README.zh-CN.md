@@ -2,7 +2,7 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-`video-maker` 是一个开源 Codex skill，用来制作 B 站科技/科学讲解视频。v2 是精简后的主工作流：更少的源合同、更严格的生产闸门、本地 Qwen TTS、Remotion 装配、真实像素 QA 和发布交接。
+`video-maker` 是一个公开源码的 Codex skill，用来制作 B 站科技/科学讲解视频。v2 是精简后的主工作流：更少的源合同、更严格的生产闸门、本地 Qwen TTS、Remotion 装配、真实像素 QA 和发布交接。
 
 ## v2 重点
 
@@ -64,4 +64,4 @@ $env:VIDEO_MAKER_PYTHON = "C:\Path\To\python.exe"
 
 ## 许可证
 
-MIT
+[MIT + NO CLAUDE (MITNC-1.0)](./LICENSE)
